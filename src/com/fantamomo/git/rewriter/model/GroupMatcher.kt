@@ -1,0 +1,32 @@
+package com.fantamomo.git.rewriter.model
+
+sealed interface GroupMatcher<out T : Matcher> {
+    data object Any : GroupMatcher<Nothing>
+    data object None : GroupMatcher<Nothing>
+
+    data class AnyOf<out T : Matcher>(val matchers: List<T>) : GroupMatcher<T>
+    data class AllOf<out T : Matcher>(val matchers: List<T>) : GroupMatcher<T>
+
+    data class AtLeast<out T : Matcher>(val matchers: List<T>, val count: Int) : GroupMatcher<T> {
+        init {
+            require(count > 0) { "Count must be greater than 0" }
+            require(matchers.isNotEmpty()) { "Matchers must not be empty" }
+            require(count <= matchers.size) { "Count must be less than or equal to the number of matchers" }
+        }
+    }
+
+    data class AtMost<out T : Matcher>(val matchers: List<T>, val count: Int) : GroupMatcher<T> {
+        init {
+            require(count > 0) { "Count must be greater than 0" }
+            require(matchers.isNotEmpty()) { "Matchers must not be empty" }
+        }
+    }
+
+    data class Exactly<out T : Matcher>(val matchers: List<T>, val count: Int) : GroupMatcher<T> {
+        init {
+            require(count > 0) { "Count must be greater than 0" }
+            require(matchers.isNotEmpty()) { "Matchers must not be empty" }
+            require(count <= matchers.size) { "Count must be less than or equal to the number of matchers" }
+        }
+    }
+}

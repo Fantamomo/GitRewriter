@@ -1,0 +1,15 @@
+# Default: let Git detect text files and store them with LF line endings
+* text=auto eol=lf
+
+# Windows scripts must keep CRLF line endings
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files: never touch line endings
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.jar binary

@@ -1,0 +1,22 @@
+product: jvm/app
+
+dependencies:
+  # Git: Kotlin DSL over JGit; read repositories (objects, refs, packs) and run operations directly, no git binary needed
+  - com.github.sya-ri:kgit:1.2.2
+  # Raw JGit API. KGit 1.2.2 is built on 7.7.1; every JGit API it calls still exists in 8.0.0 (needs Java 25)
+  - org.eclipse.jgit:org.eclipse.jgit:8.0.0.202612020050-r
+  # Concurrency
+  - org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0
+  # Efficient byte / IO handling
+  - org.jetbrains.kotlinx:kotlinx-io-core:0.9.3
+  - org.jetbrains.kotlinx:kotlinx-io-bytestring:0.9.3
+  - com.squareup.okio:okio:3.18.2
+  # Logging backend for JGit (uses SLF4J)
+  - org.slf4j:slf4j-simple:2.0.20
+
+test-dependencies:
+  - org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0
+
+settings:
+  jvm:
+    mainClass: com.fantamomo.git.rewriter.MainKt
