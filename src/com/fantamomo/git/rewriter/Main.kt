@@ -15,7 +15,7 @@ fun main(args: Array<String>) {
 /** Runs the program and returns the exit code: 0 success, 1 rewrite failed, 2 invalid arguments. */
 fun run(
     args: Array<String>,
-    rewriter: Rewriter = Rewriter.NotImplemented,
+    rewriter: Rewriter = Rewriter.Default,
     out: PrintStream = System.out,
     err: PrintStream = System.err,
 ): Int {
@@ -32,10 +32,14 @@ fun run(
             out.println(ConfigParseEngine.USAGE)
             return 0
         }
+
         is ParsedConfig.Run -> config.plan
     }
 
-    (val visitedCommits, val rewrittenCommits, val droppedCommits, val updatedRefs) = try {
+    (
+        val visitedCommits, val rewrittenCommits, val droppedCommits,
+        val updatedRefs, val matchedCommits, val previewOnly
+    ) = try {
         rewriter.rewrite(plan)
     } catch (e: NotImplementedError) {
         err.println("error: ${e.message}")
@@ -45,6 +49,10 @@ fun run(
         return 1
     }
 
+    if (previewOnly) {
+        out.println("Matched $matchedCommits of $visitedCommits commits. Actions are unimplemented, so only matches are shown.")
+        return 0
+    }
     val prefix = if (plan.options.dryRun) "would rewrite" else "rewrote"
     out.println("$prefix $rewrittenCommits of $visitedCommits commits, dropped $droppedCommits")
     for ([ref, id] in updatedRefs) {

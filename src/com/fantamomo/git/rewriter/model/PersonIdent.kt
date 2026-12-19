@@ -1,7 +1,13 @@
 package com.fantamomo.git.rewriter.model
 
+import org.eclipse.jgit.lib.PersonIdent as GitPersonIdent
+
 data class PersonIdent(val name: String, val email: String) {
     override fun toString() = "$name <$email>"
+
+    fun toGitPersonIdent(): GitPersonIdent = GitPersonIdent(name, email)
+
+    fun toGitPersonIdent(original: GitPersonIdent): GitPersonIdent = GitPersonIdent(name, email, original.whenAsInstant, original.zoneId)
 
     companion object {
         private val FORMAT = Regex("""^\s*(.*?)\s*<([^<>]*)>\s*$""")

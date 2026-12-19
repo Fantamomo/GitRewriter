@@ -1,18 +1,38 @@
 package com.fantamomo.git.rewriter.model
 
-sealed interface CommitMatcher : Matcher {
-    // author name or e-mail matches [pattern]
-    data class Author(val pattern: Regex) : CommitMatcher
+import org.eclipse.jgit.revwalk.RevCommit
+import java.nio.file.FileSystems
+import java.nio.file.Path as FilePath
 
-    // committer name or e-mail matches [pattern]
-    data class Committer(val pattern: Regex) : CommitMatcher
+class CommitContext(val commit: RevCommit, paths: () -> Set<String>) {
+    val changedPaths by lazy(paths)
+}
 
-    // full commit message matches [pattern] (anywhere in the message)
-    data class Message(val pattern: Regex) : CommitMatcher
+fun interface CommitMatcher : Matcher {
+    fun matches(context: CommitContext): Boolean
 
-    // commit changes at least one file matching the glob [glob]
-    data class Path(val glob: String) : CommitMatcher
+    data class Author(val pattern: Regex) : CommitMatcher {
+        override fun matches(context: CommitContext) = with(context.commit.authorIdent) {
+            pattern.containsMatchIn(name) || pattern.containsMatchIn(emailAddress)
+        }
+    }
 
-    // commit id starts with [prefix]
-    data class Hash(val prefix: String) : CommitMatcher
+    data class Committer(val pattern: Regex) : CommitMatcher {
+        override fun matches(context: CommitContext) = with(context.commit.committerIdent) {
+            pattern.containsMatchIn(name) || pattern.containsMatchIn(emailAddress)
+        }
+    }
+
+    data class Message(val pattern: Regex) : CommitMatcher {
+        override fun matches(context: CommitContext) = pattern.containsMatchIn(context.commit.fullMessage)
+    }
+
+    data class Path(val glob: String) : CommitMatcher {
+        private val matcher by lazy { FileSystems.getDefault().getPathMatcher("glob:$glob") }
+        override fun matches(context: CommitContext) = context.changedPaths.any { matcher.matches(FilePath.of(it)) }
+    }
+
+    data class Hash(val prefix: String) : CommitMatcher {
+        override fun matches(context: CommitContext) = context.commit.name.startsWith(prefix, ignoreCase = true)
+    }
 }

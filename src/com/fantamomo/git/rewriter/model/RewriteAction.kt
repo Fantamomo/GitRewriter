@@ -1,16 +1,49 @@
 package com.fantamomo.git.rewriter.model
 
-sealed interface RewriteAction {
-    data class SetAuthor(val ident: PersonIdent) : RewriteAction
+import org.eclipse.jgit.lib.CommitBuilder
+import org.eclipse.jgit.revwalk.RevCommit
 
-    data class SetCommitter(val ident: PersonIdent) : RewriteAction
+class CommitEdit(val original: RevCommit, val builder: CommitBuilder) {
+    var dropped = false
+        private set
+
+    fun drop() { dropped = true }
+}
+
+fun interface RewriteAction {
+    /** Edit the shared builder in rule order. Keep side effects out of dry runs. */
+    fun apply(edit: CommitEdit)
+
+    sealed interface Pending : RewriteAction {
+        override fun apply(edit: CommitEdit): Unit = error("Action $this is not implemented")
+    }
+
+    data class SetAuthor(val ident: PersonIdent) : RewriteAction {
+        override fun apply(edit: CommitEdit) {
+            edit.builder.author = ident.toGitPersonIdent(edit.original.authorIdent)
+        }
+    }
+
+    data class SetCommitter(val ident: PersonIdent) : RewriteAction {
+        override fun apply(edit: CommitEdit) {
+            edit.builder.committer = ident.toGitPersonIdent()
+        }
+    }
 
     // replaces every match of [pattern] in the message with [replacement] (`$1` group refs allowed)
-    data class ReplaceMessage(val pattern: Regex, val replacement: String) : RewriteAction
+    data class ReplaceMessage(val pattern: Regex, val replacement: String) : RewriteAction {
+        override fun apply(edit: CommitEdit) {
+            edit.builder.message = pattern.replace(edit.builder.message, replacement)
+        }
+    }
 
     // removes every file matching the glob [glob] from the commit's tree
-    data class RemovePath(val glob: String) : RewriteAction
+    data class RemovePath(val glob: String) : Pending
 
     // removes the commit; its children are re-parented onto its parents
-    data object Drop : RewriteAction
+    data object Drop : RewriteAction {
+        override fun apply(edit: CommitEdit) {
+            edit.drop()
+        }
+    }
 }

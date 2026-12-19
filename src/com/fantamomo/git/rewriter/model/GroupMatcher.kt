@@ -30,3 +30,15 @@ sealed interface GroupMatcher<out T : Matcher> {
         }
     }
 }
+
+fun GroupMatcher<CommitMatcher>.matches(context: CommitContext): Boolean {
+    return when (this) {
+        GroupMatcher.Any -> true
+        GroupMatcher.None -> false
+        is GroupMatcher.AnyOf -> matchers.any { it.matches(context) }
+        is GroupMatcher.AllOf -> matchers.all { it.matches(context) }
+        is GroupMatcher.AtLeast -> matchers.count { it.matches(context) } >= count
+        is GroupMatcher.AtMost -> matchers.count { it.matches(context) } <= count
+        is GroupMatcher.Exactly -> matchers.count { it.matches(context) } == count
+    }
+}
