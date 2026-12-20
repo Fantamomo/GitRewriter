@@ -26,7 +26,7 @@ import kotlin.io.path.*
  *   range: { from: abc123, to: HEAD }   # or "abc123..HEAD"
  *   since: "2025-01-01"
  *   until: "2026-12-31"
- *   match: all                    # all, any, at-least:N, at-most:N, exactly:N
+ *   match: all                    # all, any, none, at-least:N, at-most:N, exactly:N
  *   conditions:
  *     - { field: author, regex: '@example\.com' }    # author, committer, message: regex
  *     - { field: path, glob: '*.log' }              # path: glob, hash: prefix

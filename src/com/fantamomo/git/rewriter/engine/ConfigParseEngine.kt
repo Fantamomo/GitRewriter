@@ -49,7 +49,7 @@ object ConfigParseEngine {
               --path <glob>              commit changes a matching path
               --hash <prefix>            commit id starts with <prefix>
               --match <mode>             combine the matchers above: all (default), any,
-                                         at-least:N, at-most:N, exactly:N
+                                         none, at-least:N, at-most:N, exactly:N
           <date> is 2026-01-31, 2026-01-31T12:00 or 2026-01-31T12:00:00Z.
 
         Rules (at least one; applied in order):

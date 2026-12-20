@@ -1,6 +1,7 @@
 package com.fantamomo.git.rewriter.engine.config
 
 import com.fantamomo.git.rewriter.model.*
+import com.fantamomo.git.rewriter.model.GroupMatcher.*
 import java.nio.file.Path
 import java.time.Instant
 
@@ -70,6 +71,7 @@ data class MatchMode(val kind: Kind, val count: Int? = null) {
     enum class Kind(val id: String, val counted: Boolean) {
         ALL("all", false),
         ANY("any", false),
+        NONE("none", false),
         AT_LEAST("at-least", true),
         AT_MOST("at-most", true),
         EXACTLY("exactly", true),
@@ -88,17 +90,18 @@ data class MatchMode(val kind: Kind, val count: Int? = null) {
             "'$this' needs at least $count conditions, but ${if (matchers.size == 1) "only 1 is" else "only ${matchers.size} are"} given"
         }
         return when (kind) {
-            Kind.ALL -> GroupMatcher.AllOf(matchers)
-            Kind.ANY -> GroupMatcher.AnyOf(matchers)
-            Kind.AT_LEAST -> GroupMatcher.AtLeast(matchers, count!!)
-            Kind.AT_MOST -> GroupMatcher.AtMost(matchers, count!!)
-            Kind.EXACTLY -> GroupMatcher.Exactly(matchers, count!!)
+            Kind.ALL -> AllOf(matchers)
+            Kind.ANY -> AnyOf(matchers)
+            Kind.NONE -> NoneOf(matchers)
+            Kind.AT_LEAST -> AtLeast(matchers, count!!)
+            Kind.AT_MOST -> AtMost(matchers, count!!)
+            Kind.EXACTLY -> Exactly(matchers, count!!)
         }
     }
 
     companion object {
         val ALL = MatchMode(Kind.ALL)
-        private const val HINT = "use all, any, at-least:N, at-most:N or exactly:N"
+        private const val HINT = "use all, any, none, at-least:N, at-most:N or exactly:N"
 
         fun parse(text: String): MatchMode {
             val id = text.substringBefore(':')
