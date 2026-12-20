@@ -427,7 +427,7 @@ internal class YamlConfigReader private constructor(private val baseDir: Path?) 
             logLevel = s["log-level"]?.let { value(it, s.at("log-level"), LogLevel::parse) },
             logFile = s["log-file"]?.let { logFile(it, s.at("log-file")) },
             removeEmptyCommits = s["remove-empty-commits"]?.let { boolean(it, s.at("remove-empty-commits")) },
-            commitMap = s["commit-map"]?.let { value(node, path) { Path(Values.text(it, "the commit map file")) }?.let(::relativeToFile) }
+            commitMap = s["commit-map"]?.let { value(it, s.at("commit-map")) { Path(Values.text(it, "the commit map file")) }?.let(::relativeToFile) }
         )
     }
 }
