@@ -320,11 +320,11 @@ private class Execution(
             yield("# commit map")
             for ([old, new] in replacements) {
                 if (old in droppedCommitsId) {
-                    yield("$old$delimiter")
+                    yield("${old.name}$delimiter")
                 } else {
                     val newId = new.single()
                     if (newId == old) continue
-                    yield("$old$delimiter$newId")
+                    yield("${old.name}$delimiter${newId.name}")
                 }
             }
         }.counting { lines++ })
