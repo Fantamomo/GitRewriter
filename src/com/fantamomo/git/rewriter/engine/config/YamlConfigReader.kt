@@ -35,7 +35,14 @@ import kotlin.io.path.*
  *     if: { match: any, conditions: [...] }         # optional
  *     action: { type: set-author, value: "Name <mail>" }
  * output: { type: branch, name: clean }  # in-place | branch (name) | repository (path)
- * options: { dry-run: true, verbose: false, backup: true, log-level: info, log-file: git-rewrite.log, remove-empty-commits: true }
+ * options:
+ *   dry-run: true
+ *   verbose: false
+ *   backup: true
+ *   log-level: info
+ *   log-file: git-rewrite.log
+ *   remove-empty-commits: true
+ *   commit-map: commit-map.yaml
  * ```
  */
 // [baseDir]: the directory that relative paths in the file are resolved against, or null to keep them as written
@@ -53,7 +60,7 @@ internal class YamlConfigReader private constructor(private val baseDir: Path?) 
         private val RULE_KEYS = listOf("name", "if", "action")
         private val GROUP_KEYS = listOf("match", "conditions")
         private val OUTPUT_KEYS = listOf("type", "name", "path")
-        private val OPTION_KEYS = listOf("dry-run", "verbose", "backup", "log-level", "log-file", "remove-empty-commits")
+        private val OPTION_KEYS = listOf("dry-run", "verbose", "backup", "log-level", "log-file", "remove-empty-commits", "commit-map")
         private val OUTPUT_TYPES = mapOf("in-place" to emptyList(), "branch" to listOf("name"), "repository" to listOf("path"))
 
         private val settings: LoadSettings = LoadSettings.builder()
@@ -262,6 +269,7 @@ internal class YamlConfigReader private constructor(private val baseDir: Path?) 
             logLevel = options.logLevel,
             logFile = options.logFile,
             removeEmptyCommits = options.removeEmptyCommits,
+            commitMap = options.commitMap
         )
     }
 
@@ -416,6 +424,7 @@ internal class YamlConfigReader private constructor(private val baseDir: Path?) 
             logLevel = s["log-level"]?.let { value(it, s.at("log-level"), LogLevel::parse) },
             logFile = s["log-file"]?.let { logFile(it, s.at("log-file")) },
             removeEmptyCommits = s["remove-empty-commits"]?.let { boolean(it, s.at("remove-empty-commits")) },
+            commitMap = s["commit-map"]?.let { value(node, path) { Path(Values.text(it, "the commit map file")) }?.let(::relativeToFile) }
         )
     }
 }

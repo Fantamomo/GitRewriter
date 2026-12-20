@@ -32,6 +32,7 @@ class ConfigMerger {
             logLevel = layer.logLevel ?: merged.logLevel,
             logFile = layer.logFile ?: merged.logFile,
             removeEmptyCommits = layer.removeEmptyCommits ?: merged.removeEmptyCommits,
+            commitMap = layer.commitMap ?: merged.commitMap
         )
         for (setting in layer.settings) owners[setting] = source
     }
@@ -108,6 +109,7 @@ class ConfigMerger {
         backup = merged.backup ?: RewriteOptions.DEFAULT.backup,
         logLevel = merged.logLevel ?: RewriteOptions.DEFAULT.logLevel,
         logFile = merged.logFile ?: RewriteOptions.DEFAULT.logFile,
-        removeEmptyCommits = merged.removeEmptyCommits ?: RewriteOptions.DEFAULT.removeEmptyCommits
+        removeEmptyCommits = merged.removeEmptyCommits ?: RewriteOptions.DEFAULT.removeEmptyCommits,
+        commitMap = merged.commitMap ?: RewriteOptions.DEFAULT.commitMap,
     )
 }

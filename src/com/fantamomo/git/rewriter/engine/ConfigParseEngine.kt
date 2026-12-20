@@ -82,6 +82,8 @@ object ConfigParseEngine {
               --no-log-file              write no log file
               --remove-empty-commits     remove commits with no changes (default: on)
               --no-remove-empty-commits  dont remove commits with no changes (might lead to empty commits)
+              --commit-map <file>        map commit hashes to new ones (default: commit-map.yaml, supports: yaml, properties)
+                                         commits that have been removed have an empty value
           -h, --help                     show this help
 
         Export (only with the export command):
@@ -310,6 +312,7 @@ object ConfigParseEngine {
                     "--no-log-file" -> settings.commandLine(Setting.LOG_FILE, typed) { copy(logFile = NoOpPath) }
                     "--remove-empty-commits", "--no-remove-empty-commits" ->
                         settings.commandLine(Setting.REMOVE_EMPTY_COMMITS, typed) { copy(removeEmptyCommits = option == "--remove-empty-commits") }
+                    "--commit-map" -> settings.commandLine(Setting.COMMIT_MAP, typed) { copy(commitMap = parse(typed) { Path(Values.text(it, "the commit map file")) }) }
 
                     else -> throw ConfigParseException("unknown option '$typed'")
                 }

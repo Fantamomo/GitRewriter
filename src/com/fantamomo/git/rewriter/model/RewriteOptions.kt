@@ -15,7 +15,9 @@ data class RewriteOptions(
     // where we should write the logs, if [NoOpPath] no logs will be written, default to the current directory
     val logFile: Path = DEFAULT_LOG_FILE,
     // when removing files, should we remove commits that would be empty otherwise
-    val removeEmptyCommits: Boolean = true
+    val removeEmptyCommits: Boolean = true,
+    // where we should write the commit map, if null no map will be written
+    val commitMap: Path? = null,
 ) {
     companion object {
         val DEFAULT_LOG_FILE = Path("git-rewriter.log")

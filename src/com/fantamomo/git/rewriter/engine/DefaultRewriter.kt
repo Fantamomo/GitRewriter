@@ -4,6 +4,7 @@ import com.fantamomo.git.rewriter.log.Logger
 import com.fantamomo.git.rewriter.model.*
 import com.fantamomo.git.rewriter.model.RewriteInput.Selection
 import com.fantamomo.git.rewriter.util.LoggingProgressMonitor
+import com.fantamomo.git.rewriter.util.counting
 import com.github.syari.kgit.KGit
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.*
@@ -11,6 +12,10 @@ import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevSort
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.extension
+import kotlin.io.path.writeLines
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.measureTimedValue
@@ -43,6 +48,7 @@ private class Execution(
     private var dropped = 0
     private var strippedSignatures = 0
     private val ruleHits = IntArray(plan.rules.size)
+    private val droppedCommitsId = mutableSetOf<AnyObjectId>()
 
     private var start: Instant? = null
     private var finished: Instant? = null
@@ -72,6 +78,7 @@ private class Execution(
             monitor.endTask()
         }
         val updates = if (preview) emptyMap() else publish(inputs)
+        if (!preview && !plan.options.dryRun) plan.options.commitMap?.let { writeCommitMap(it) }
         finished = Clock.System.now()
         val duration = finished!! - start!!
         log.info("Finished executing of $plan in $duration")
@@ -166,6 +173,7 @@ private class Execution(
             if (edit.dropped) {
                 log.info("$rule dropped $commitId")
                 dropped++
+                droppedCommitsId.add(commit.id)
                 if (plan.options.verbose) println("Dropped ${commit.name}")
                 return parents
             }
@@ -264,5 +272,29 @@ private class Execution(
             })
         }
         return result
+    }
+
+    private fun writeCommitMap(path: Path) {
+        path.toAbsolutePath().parent.createDirectories()
+        val extension = path.extension
+        if (extension !in setOf("yaml", "yml", "properties")) {
+            println("Unsupported commit map format: $extension")
+            return
+        }
+        val delimiter = if (extension == "properties") "=" else ": "
+        var lines = 0
+        path.writeLines(sequence {
+            yield("# commit map")
+            for ([old, new] in replacements) {
+                if (old in droppedCommitsId) {
+                    yield("$old$delimiter")
+                } else {
+                    val newId = new.single()
+                    if (newId == old) continue
+                    yield("$old$delimiter$newId")
+                }
+            }
+        }.counting { lines++ })
+        log.info("wrote $lines entries to the commit map $path")
     }
 }

@@ -66,6 +66,7 @@ object ConfigExporter {
         layer.logLevel?.let { options["log-level"] = it.name.lowercase() }
         layer.logFile?.let { options["log-file"] = if (it == NoOpPath) false else it.toString() }
         layer.removeEmptyCommits?.let { options["remove-empty-commits"] = it }
+        layer.commitMap?.let { options["commit-map"] = it.toString() }
         if (options.isNotEmpty()) root["options"] = options
 
         return "# git-rewriter configuration\n" + dump.dumpToString(root)
