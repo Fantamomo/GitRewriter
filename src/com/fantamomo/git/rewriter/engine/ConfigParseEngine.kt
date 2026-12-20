@@ -23,71 +23,73 @@ object ConfigParseEngine {
         command as ./name. Arguments of the form @file are replaced by the arguments in that file.
 
         Commands:
-          run                          rewrite the history (the default; "run" may be left out)
-          validate                     check config files and list every problem in them
-          export                       write the configuration that the options and --config
-                                       files add up to, as a config file or as arguments
+          run                            rewrite the history (the default; "run" may be left out)
+          validate                       check config files and list every problem in them
+          export                         write the configuration that the options and --config
+                                         files add up to, as a config file or as arguments
 
         Config files:
-              --config <file>          read settings from a YAML config file (repeatable)
+              --config <file>            read settings from a YAML config file (repeatable)
           Sources apply in order: a later one replaces each setting it gives, so options after
           --config override the file, and the file overrides options before it. Within one
           source a setting may be given only once: two outputs on the command line are an
           error even with a --config between them; one in the file and one as option is not.
 
         Input (default: every branch and tag):
-          -b, --branch <name>          read only this branch (repeatable)
-              --up-to <rev>            read every commit up to <rev>
+          -b, --branch <name>            read only this branch (repeatable)
+              --up-to <rev>              read every commit up to <rev>
 
         Scope (default: every commit of the input):
-              --range <from>..<to>     commits after <from> up to <to>; either end may be empty
-              --since <date>           committed at or after <date>
-              --until <date>           committed at or before <date>
-              --author <regex>         author name or e-mail matches
-              --committer <regex>      committer name or e-mail matches
-              --message <regex>        commit message matches
-              --path <glob>            commit changes a matching path
-              --hash <prefix>          commit id starts with <prefix>
-              --match <mode>           combine the matchers above: all (default), any,
-                                       at-least:N, at-most:N, exactly:N
+              --range <from>..<to>       commits after <from> up to <to>; either end may be empty
+              --since <date>             committed at or after <date>
+              --until <date>             committed at or before <date>
+              --author <regex>           author name or e-mail matches
+              --committer <regex>        committer name or e-mail matches
+              --message <regex>          commit message matches
+              --path <glob>              commit changes a matching path
+              --hash <prefix>            commit id starts with <prefix>
+              --match <mode>             combine the matchers above: all (default), any,
+                                         at-least:N, at-most:N, exactly:N
           <date> is 2026-01-31, 2026-01-31T12:00 or 2026-01-31T12:00:00Z.
 
         Rules (at least one; applied in order):
-              --set-author "N <e>"     replace author
-              --set-committer "N <e>"  replace committer
+              --set-author "N <e>"       replace author
+              --set-committer "N <e>"    replace committer
               --replace-message <regex> <replacement>
-              --remove-path <glob>     remove files from the tree
-              --drop                   remove the commit
+              --remove-path <glob>       remove files from the tree
+              --drop                     remove the commit
 
         Rule settings (apply to the rule just before them; conditions are checked against
         the original commit, so earlier rules do not affect later conditions):
-              --if-author <regex>      --if-committer <regex>   --if-message <regex>
-              --if-path <glob>         --if-hash <prefix>
-              --if-match <mode>        combine this rule's conditions, like --match
-              --name <text>            name the rule (shown in messages, kept by export)
+              --if-author <regex>        --if-committer <regex>   --if-message <regex>
+              --if-path <glob>           --if-hash <prefix>
+              --if-match <mode>          combine this rule's conditions, like --match
+              --name <text>              name the rule (shown in messages, kept by export)
 
         Example: --set-author "X <x@new>" --if-author a@old --set-author "Y <y@new>" --if-author b@old
 
         Output (default: --in-place):
-              --in-place               move the input's refs
-              --to-branch <name>       write the result to a new branch
-          -o, --output <dir>           write the result into a new repository
+              --in-place                 move the input's refs
+              --to-branch <name>         write the result to a new branch
+          -o, --output <dir>             write the result into a new repository
 
         Options:
-          -n, --dry-run, --no-dry-run  change nothing, only report (default: off)
-          -v, --verbose, --no-verbose  report every rewritten commit (default: off)
-              --backup, --no-backup    keep refs/original/* (default: on)
-              --log-level <level>      debug, info, warning or error (default: info)
-              --log-file <file>        append the log to <file> (default: git-rewriter.log)
-              --no-log-file            write no log file
-          -h, --help                   show this help
+          -n, --dry-run, --no-dry-run    change nothing, only report (default: off)
+          -v, --verbose, --no-verbose    report every rewritten commit (default: off)
+              --backup, --no-backup      keep refs/original/* (default: on)
+              --log-level <level>        debug, info, warning or error (default: info)
+              --log-file <file>          append the log to <file> (default: git-rewriter.log)
+              --no-log-file              write no log file
+              --remove-empty-commits     remove commits with no changes (default: on)
+              --no-remove-empty-commits  dont remove commits with no changes (might lead to empty commits)
+          -h, --help                     show this help
 
         Export (only with the export command):
-              --export-file <file>     write to <file> instead of standard output
-              --export-format <f>      yaml (default) or args; an --export-file ending in
-                                       .args or .txt defaults to args (one option per line,
-                                       usable as @file)
-              --force                  overwrite an existing --export-file
+              --export-file <file>       write to <file> instead of standard output
+              --export-format <f>        yaml (default) or args; an --export-file ending in
+                                         .args or .txt defaults to args (one option per line,
+                                         usable as @file)
+              --force                    overwrite an existing --export-file
           Only what was given is exported, so a partial configuration stays partial.
           Turn a config file into arguments: export --config c.yml --export-format args
     """.trimIndent()

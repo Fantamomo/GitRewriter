@@ -31,6 +31,7 @@ class ConfigMerger {
             backup = layer.backup ?: merged.backup,
             logLevel = layer.logLevel ?: merged.logLevel,
             logFile = layer.logFile ?: merged.logFile,
+            removeEmptyCommits = layer.removeEmptyCommits ?: merged.removeEmptyCommits,
         )
         for (setting in layer.settings) owners[setting] = source
     }
