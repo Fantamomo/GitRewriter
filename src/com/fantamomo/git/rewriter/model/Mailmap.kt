@@ -66,7 +66,7 @@ data class Mailmap(val entries: List<Entry>) {
             val match = LINE_REGEX.matchEntire(line) ?: return error("expected 'Name <email>', got '$text'")
             val [first, firstEmail, second, secondEmail] = match.destructured
             return if (match.groups[4] == null) {
-                if (first.isNotBlank()) return error("'$text' maps an e-mail to nothing, give a proper name")
+                if (first.isBlank()) return error("'$text' maps an e-mail to nothing, give a proper name")
                 Entry(first.trim(), null, null, firstEmail.trim())
             } else {
                 Entry(
