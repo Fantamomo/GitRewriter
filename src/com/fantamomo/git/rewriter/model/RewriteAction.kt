@@ -26,7 +26,7 @@ fun interface RewriteAction {
 
     data class SetCommitter(val ident: PersonIdent) : RewriteAction {
         override fun apply(edit: CommitEdit) {
-            edit.builder.committer = ident.toGitPersonIdent()
+            edit.builder.committer = ident.toGitPersonIdent(edit.original.committerIdent)
         }
     }
 
