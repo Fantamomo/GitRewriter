@@ -1,8 +1,7 @@
 package com.fantamomo.git.rewriter.engine.config
 
-import com.fantamomo.git.rewriter.engine.ConfigFileException
-import com.fantamomo.git.rewriter.engine.ConfigIssue
 import com.fantamomo.git.rewriter.model.*
+import com.fantamomo.git.rewriter.util.NoOpPath
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.lowlevel.Compose
 import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException
@@ -39,7 +38,8 @@ import kotlin.io.path.*
  * options: { dry-run: true, verbose: false, backup: true }
  * ```
  */
-internal class YamlConfigReader private constructor() {
+// [baseDir]: the directory that relative paths in the file are resolved against, or null to keep them as written
+internal class YamlConfigReader private constructor(private val baseDir: Path?) {
     private val issues = mutableListOf<ConfigIssue>()
 
     companion object {
@@ -53,7 +53,7 @@ internal class YamlConfigReader private constructor() {
         private val RULE_KEYS = listOf("name", "if", "action")
         private val GROUP_KEYS = listOf("match", "conditions")
         private val OUTPUT_KEYS = listOf("type", "name", "path")
-        private val OPTION_KEYS = listOf("dry-run", "verbose", "backup")
+        private val OPTION_KEYS = listOf("dry-run", "verbose", "backup", "log-level", "log-file")
         private val OUTPUT_TYPES = mapOf("in-place" to emptyList(), "branch" to listOf("name"), "repository" to listOf("path"))
 
         private val settings: LoadSettings = LoadSettings.builder()
@@ -75,11 +75,11 @@ internal class YamlConfigReader private constructor() {
             } catch (e: IOException) {
                 fail("cannot read the file (is it UTF-8 text?): ${e.message}")
             }
-            return parse(text, name)
+            return parse(text, name, file.toAbsolutePath().normalize().parent)
         }
 
-        fun parse(text: String, name: String = "<config>"): ConfigLayer {
-            val reader = YamlConfigReader()
+        fun parse(text: String, name: String = "<config>", baseDir: Path? = null): ConfigLayer {
+            val reader = YamlConfigReader(baseDir)
             val layer = reader.document(text)
             if (reader.issues.isNotEmpty() || layer == null) throw ConfigFileException(name, reader.issues.sortedBy { it.line ?: 0 })
             return layer
@@ -202,6 +202,20 @@ internal class YamlConfigReader private constructor() {
         return check(node, path) { parse(text) }
     }
 
+    // a file, or `false` to write no log
+    private fun logFile(node: Node, path: String): Path? {
+        if (node is ScalarNode && node.tag == Tag.BOOL) {
+            if (node.value.equals("false", ignoreCase = true)) return NoOpPath
+            issue(node, path, "expected a file, or false to write no log")
+            return null
+        }
+        return value(node, path) { Path(Values.text(it, "the log file")) }?.let(::relativeToFile)
+    }
+
+    // a relative path in a config file means relative to the file's directory, not to the working directory
+    private fun relativeToFile(path: Path): Path =
+        if (path.isAbsolute || baseDir == null) path else baseDir.resolve(path).normalize()
+
     private fun boolean(node: Node, path: String): Boolean? {
         if (node is ScalarNode && node.tag == Tag.BOOL) return node.value.equals("true", ignoreCase = true)
         issue(node, path, "expected true or false, got ${describe(node)}")
@@ -245,6 +259,8 @@ internal class YamlConfigReader private constructor() {
             dryRun = options.dryRun,
             verbose = options.verbose,
             backup = options.backup,
+            logLevel = options.logLevel,
+            logFile = options.logFile,
         )
     }
 
@@ -396,6 +412,8 @@ internal class YamlConfigReader private constructor() {
             dryRun = s["dry-run"]?.let { boolean(it, s.at("dry-run")) },
             verbose = s["verbose"]?.let { boolean(it, s.at("verbose")) },
             backup = s["backup"]?.let { boolean(it, s.at("backup")) },
+            logLevel = s["log-level"]?.let { value(it, s.at("log-level"), LogLevel::parse) },
+            logFile = s["log-file"]?.let { logFile(it, s.at("log-file")) },
         )
     }
 }

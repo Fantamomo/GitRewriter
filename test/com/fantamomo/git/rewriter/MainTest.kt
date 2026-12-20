@@ -34,7 +34,7 @@ class MainTest {
     @Test
     fun passesPlanToRewriter() {
         val o = Output()
-        val code = o.run("--drop", "--dry-run", rewriter = { plan ->
+        val code = o.run("--drop", "--dry-run", rewriter = { plan, _ ->
             assertEquals(true, plan.options.dryRun)
             RewriteResult(visitedCommits = 3, rewrittenCommits = 1, droppedCommits = 1, updatedRefs = mapOf("refs/heads/main" to "abc"))
         })
