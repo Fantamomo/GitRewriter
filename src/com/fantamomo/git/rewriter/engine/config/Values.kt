@@ -1,11 +1,15 @@
 package com.fantamomo.git.rewriter.engine.config
 
+import com.fantamomo.git.rewriter.model.Mailmap
 import com.fantamomo.git.rewriter.model.PersonIdent
+import com.fantamomo.git.rewriter.model.RewriteAction
 import com.fantamomo.git.rewriter.model.RewriteScope
 import org.eclipse.jgit.lib.Repository
 import java.nio.file.FileSystems
+import java.nio.file.Path
 import java.time.*
 import java.util.regex.PatternSyntaxException
+import kotlin.io.path.useLines
 
 /**
  * Parses and checks single values. Shared by the command line and config files, so both accept exactly the same.
@@ -82,5 +86,16 @@ internal object Values {
             throw IllegalArgumentException("invalid replacement '$value' for regex '${pattern.pattern}': ${e.message}", e)
         }
         return value
+    }
+
+    fun mailmap(path: Path): RewriteAction.ApplyMailmap {
+        val mailmap = try {
+            path.useLines {
+                Mailmap.parse(it)
+            }
+        } catch (e: Exception) {
+            throw IllegalArgumentException("invalid mailmap file '${path.toAbsolutePath()}': ${e.message}", e)
+        }
+        return RewriteAction.ApplyMailmap(path, mailmap)
     }
 }

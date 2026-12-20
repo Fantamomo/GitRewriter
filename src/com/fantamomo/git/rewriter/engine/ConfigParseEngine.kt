@@ -57,6 +57,7 @@ object ConfigParseEngine {
               --set-committer "N <e>"    replace committer
               --replace-message <regex> <replacement>
               --remove-path <glob>       remove files from the tree
+              --mailmap <file>           map authors and committers through a .mailmap
               --drop                     remove the commit
 
         Rule settings (apply to the rule just before them; conditions are checked against
@@ -258,6 +259,7 @@ object ConfigParseEngine {
                     "--set-committer" -> addRule(typed, RewriteAction.SetCommitter(parse(typed, Values::ident)))
                     "--remove-path" -> addRule(typed, RewriteAction.RemovePath(parse(typed, Values::glob)))
                     "--drop" -> addRule(typed, RewriteAction.Drop)
+                    "--mailmap" -> addRule(typed, parse(typed) { Values.mailmap(Path(Values.text(it, "the mailmap file")))})
                     "--replace-message" -> {
                         val regex = parse(typed, Values::regex)
                         val replacement = parse(typed) { Values.replacement(regex, it) }
@@ -277,7 +279,7 @@ object ConfigParseEngine {
 
                     "--name" -> {
                         val name = parse(typed) { Values.text(it, "a rule name") }
-                        val taken = settings.merged.rules.orEmpty().withIndex().find { (i, rule) -> i != currentRule && rule.name == name }
+                        val taken = settings.merged.rules.orEmpty().withIndex().find { [i, rule] -> i != currentRule && rule.name == name }
                         if (taken != null) throw ConfigParseException("rule name '$name' is already used by rule ${taken.index + 1}")
                         editRule(typed) { copy(name = name) }
                     }

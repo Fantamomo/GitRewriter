@@ -150,6 +150,7 @@ enum class ActionType(val id: String, val keys: List<String>) {
     SET_COMMITTER("set-committer", listOf("value")),
     REPLACE_MESSAGE("replace-message", listOf("regex", "replacement")),
     REMOVE_PATH("remove-path", listOf("glob")),
+    MAILMAP("mailmap", listOf("file")),
     DROP("drop", emptyList());
 
     companion object {

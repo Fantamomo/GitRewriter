@@ -38,6 +38,13 @@ fun interface RewriteAction {
         }
     }
 
+    data class ApplyMailmap(val file: FilePath, val mailmap: Mailmap) : RewriteAction {
+        override fun apply(edit: CommitEdit) {
+            edit.builder.author = mailmap.map(edit.builder.author)
+            edit.builder.committer = mailmap.map(edit.builder.committer)
+        }
+    }
+
     // replaces every match of [pattern] in the message with [replacement] (`$1` group refs allowed)
     data class ReplaceMessage(val pattern: Regex, val replacement: String) : RewriteAction {
         override fun apply(edit: CommitEdit) {

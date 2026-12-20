@@ -90,6 +90,7 @@ object ConfigExporter {
                 "type" to ActionType.REPLACE_MESSAGE.id, "regex" to action.pattern.pattern, "replacement" to action.replacement,
             )
             is RewriteAction.RemovePath -> mapOf("type" to ActionType.REMOVE_PATH.id, "glob" to action.glob)
+            is RewriteAction.ApplyMailmap -> mapOf("type" to ActionType.MAILMAP.id, "file" to action.file.toString())
             RewriteAction.Drop -> mapOf("type" to ActionType.DROP.id)
             else -> throw ConfigParseException("${rule.label(index)} has an action that only exists in code and cannot be exported")
         })

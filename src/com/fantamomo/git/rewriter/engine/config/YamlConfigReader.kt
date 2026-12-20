@@ -1,6 +1,7 @@
 package com.fantamomo.git.rewriter.engine.config
 
 import com.fantamomo.git.rewriter.model.*
+import com.fantamomo.git.rewriter.model.RewriteAction.ReplaceMessage
 import com.fantamomo.git.rewriter.util.NoOpPath
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.lowlevel.Compose
@@ -391,10 +392,12 @@ internal class YamlConfigReader private constructor(private val baseDir: Path?) 
             ActionType.SET_COMMITTER -> param("value", Values::ident)?.let(RewriteAction::SetCommitter)
             ActionType.REMOVE_PATH -> param("glob", Values::glob)?.let(RewriteAction::RemovePath)
             ActionType.DROP -> RewriteAction.Drop
+            ActionType.MAILMAP -> param("file") { Values.mailmap(relativeToFile(Path(Values.text(it, "the mailmap file")))) }
             ActionType.REPLACE_MESSAGE -> {
                 val regex = param("regex", Values::regex) ?: return null
-                param("replacement") { Values.replacement(regex, it) }?.let { RewriteAction.ReplaceMessage(regex, it) }
+                param("replacement") { Values.replacement(regex, it) }?.let { ReplaceMessage(regex, it) }
             }
+
         }
     }
 
