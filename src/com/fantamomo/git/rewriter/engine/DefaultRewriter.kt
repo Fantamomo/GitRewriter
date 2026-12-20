@@ -1,5 +1,6 @@
 package com.fantamomo.git.rewriter.engine
 
+import com.fantamomo.git.rewriter.log.Logger
 import com.fantamomo.git.rewriter.model.*
 import com.fantamomo.git.rewriter.model.RewriteInput.Selection
 import org.eclipse.jgit.api.Git
@@ -10,11 +11,11 @@ import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 
 object DefaultRewriter : Rewriter {
-    override fun rewrite(plan: RewritePlan): RewriteResult =
+    override fun rewrite(plan: RewritePlan, logger: Logger): RewriteResult =
         Git.open(plan.input.repository.toFile()).use { git ->
             val repo = git.repository
             val writer = if (plan.options.dryRun) ObjectInserter.Formatter() else repo.newObjectInserter()
-            writer.use { Execution(plan, repo, it).execute() }
+            writer.use { Execution(plan, repo, it, logger).execute() }
         }
 }
 
@@ -22,6 +23,7 @@ private class Execution(
     val plan: RewritePlan,
     val repo: Repository,
     val writer: ObjectInserter,
+    val log: Logger,
 ) {
     private val preview = plan.rules.any { it.action is RewriteAction.Pending }
     private val replacements = mutableMapOf<ObjectId, List<ObjectId>>()

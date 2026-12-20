@@ -17,6 +17,8 @@ data class ConfigLayer(
     val dryRun: Boolean? = null,
     val verbose: Boolean? = null,
     val backup: Boolean? = null,
+    val logLevel: LogLevel? = null,
+    val logFile: Path? = null,
 ) {
     val settings: Set<Setting>
         get() = Setting.entries.filterTo(linkedSetOf()) { it.get(this) != null }
@@ -37,6 +39,8 @@ enum class Setting(val description: String, val get: (ConfigLayer) -> Any?) {
     DRY_RUN("--dry-run / --no-dry-run", { it.dryRun }),
     VERBOSE("--verbose / --no-verbose", { it.verbose }),
     BACKUP("--backup / --no-backup", { it.backup }),
+    LOG_LEVEL("--log-level", { it.logLevel }),
+    LOG_FILE("--log-file / --no-log-file", { it.logFile }),
 }
 
 sealed interface ConfigSource {

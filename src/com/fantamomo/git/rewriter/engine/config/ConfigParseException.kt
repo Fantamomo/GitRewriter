@@ -1,4 +1,4 @@
-package com.fantamomo.git.rewriter.engine
+package com.fantamomo.git.rewriter.engine.config
 
 // invalid command line or config; [message] is meant for the user
 open class ConfigParseException(message: String, cause: Throwable? = null) : Exception(message, cause)

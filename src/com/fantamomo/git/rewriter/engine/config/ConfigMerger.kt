@@ -1,6 +1,5 @@
 package com.fantamomo.git.rewriter.engine.config
 
-import com.fantamomo.git.rewriter.engine.ConfigParseException
 import com.fantamomo.git.rewriter.model.*
 import kotlin.io.path.Path
 
@@ -30,6 +29,8 @@ class ConfigMerger {
             dryRun = layer.dryRun ?: merged.dryRun,
             verbose = layer.verbose ?: merged.verbose,
             backup = layer.backup ?: merged.backup,
+            logLevel = layer.logLevel ?: merged.logLevel,
+            logFile = layer.logFile ?: merged.logFile,
         )
         for (setting in layer.settings) owners[setting] = source
     }
@@ -104,5 +105,7 @@ class ConfigMerger {
         dryRun = merged.dryRun ?: RewriteOptions.DEFAULT.dryRun,
         verbose = merged.verbose ?: RewriteOptions.DEFAULT.verbose,
         backup = merged.backup ?: RewriteOptions.DEFAULT.backup,
+        logLevel = merged.logLevel ?: RewriteOptions.DEFAULT.logLevel,
+        logFile = merged.logFile ?: RewriteOptions.DEFAULT.logFile
     )
 }

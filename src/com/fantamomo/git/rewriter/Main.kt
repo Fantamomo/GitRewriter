@@ -1,8 +1,9 @@
 package com.fantamomo.git.rewriter
 
 import com.fantamomo.git.rewriter.engine.ConfigParseEngine
-import com.fantamomo.git.rewriter.engine.ConfigParseException
+import com.fantamomo.git.rewriter.engine.config.ConfigParseException
 import com.fantamomo.git.rewriter.engine.Rewriter
+import com.fantamomo.git.rewriter.log.Logger
 import com.fantamomo.git.rewriter.model.ParsedConfig
 import java.io.IOException
 import java.io.PrintStream
@@ -46,7 +47,10 @@ fun run(
         val visitedCommits, val rewrittenCommits, val droppedCommits,
         val updatedRefs, val matchedCommits, val previewOnly
     ) = try {
-        rewriter.rewrite(plan)
+        val logger = Logger.open(plan.options) { e ->
+            err.println("warning: logging stopped, cannot write the log file '${plan.options.logFile}': ${e.message}")
+        }
+        logger.use { rewriter.rewrite(plan, it) }
     } catch (e: NotImplementedError) {
         err.println("error: ${e.message}")
         return 1

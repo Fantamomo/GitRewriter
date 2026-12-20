@@ -2,6 +2,7 @@ package com.fantamomo.git.rewriter.engine
 
 import com.fantamomo.git.rewriter.engine.config.*
 import com.fantamomo.git.rewriter.model.*
+import com.fantamomo.git.rewriter.util.NoOpPath
 import com.fantamomo.git.rewriter.util.StringReader
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -76,6 +77,9 @@ object ConfigParseEngine {
           -n, --dry-run, --no-dry-run  change nothing, only report (default: off)
           -v, --verbose, --no-verbose  report every rewritten commit (default: off)
               --backup, --no-backup    keep refs/original/* (default: on)
+              --log-level <level>      debug, info, warning or error (default: info)
+              --log-file <file>        append the log to <file> (default: git-rewriter.log)
+              --no-log-file            write no log file
           -h, --help                   show this help
 
         Export (only with the export command):
@@ -298,6 +302,10 @@ object ConfigParseEngine {
                             else -> overwrite = once(typed, true.takeIf { overwrite }) { true }
                         }
                     }
+
+                    "--log-level" -> settings.commandLine(Setting.LOG_LEVEL, typed) { copy(logLevel = parse(typed, LogLevel::parse)) }
+                    "--log-file" -> settings.commandLine(Setting.LOG_FILE, typed) { copy(logFile = parse(typed) { Path(Values.text(it, "the log file")) }) }
+                    "--no-log-file" -> settings.commandLine(Setting.LOG_FILE, typed) { copy(logFile = NoOpPath) }
 
                     else -> throw ConfigParseException("unknown option '$typed'")
                 }

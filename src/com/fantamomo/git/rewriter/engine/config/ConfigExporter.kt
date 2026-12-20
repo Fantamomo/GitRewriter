@@ -1,10 +1,10 @@
 package com.fantamomo.git.rewriter.engine.config
 
-import com.fantamomo.git.rewriter.engine.ConfigParseException
 import com.fantamomo.git.rewriter.model.CommitMatcher
 import com.fantamomo.git.rewriter.model.RewriteAction
 import com.fantamomo.git.rewriter.model.RewriteInput
 import com.fantamomo.git.rewriter.model.RewriteOutput
+import com.fantamomo.git.rewriter.util.NoOpPath
 import org.snakeyaml.engine.v2.api.Dump
 import org.snakeyaml.engine.v2.api.DumpSettings
 import org.snakeyaml.engine.v2.common.FlowStyle
@@ -63,6 +63,8 @@ object ConfigExporter {
         layer.dryRun?.let { options["dry-run"] = it }
         layer.verbose?.let { options["verbose"] = it }
         layer.backup?.let { options["backup"] = it }
+        layer.logLevel?.let { options["log-level"] = it.name.lowercase() }
+        layer.logFile?.let { options["log-file"] = if (it == NoOpPath) false else it.toString() }
         if (options.isNotEmpty()) root["options"] = options
 
         return "# git-rewriter configuration\n" + dump.dumpToString(root)
@@ -137,6 +139,8 @@ object ConfigExporter {
         layer.dryRun?.let { option(if (it) "--dry-run" else "--no-dry-run") }
         layer.verbose?.let { option(if (it) "--verbose" else "--no-verbose") }
         layer.backup?.let { option(if (it) "--backup" else "--no-backup") }
+        layer.logLevel?.let { option("--log-level", it.name.lowercase()) }
+        layer.logFile?.let { if (it == NoOpPath) option("--no-log-file") else option("--log-file", it.toString()) }
 
         layer.repository?.let { repository ->
             if (repository.startsWith("@")) throw ConfigParseException(
