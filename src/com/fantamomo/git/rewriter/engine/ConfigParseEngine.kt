@@ -1,26 +1,13 @@
 package com.fantamomo.git.rewriter.engine
 
-import com.fantamomo.git.rewriter.model.CommitMatcher
-import com.fantamomo.git.rewriter.model.GroupMatcher
-import com.fantamomo.git.rewriter.model.ParsedConfig
-import com.fantamomo.git.rewriter.model.PersonIdent
-import com.fantamomo.git.rewriter.model.RewriteAction
-import com.fantamomo.git.rewriter.model.RewriteInput
-import com.fantamomo.git.rewriter.model.RewriteOptions
-import com.fantamomo.git.rewriter.model.RewriteOutput
-import com.fantamomo.git.rewriter.model.RewritePlan
-import com.fantamomo.git.rewriter.model.RewriteRule
-import com.fantamomo.git.rewriter.model.RewriteScope
+import com.fantamomo.git.rewriter.model.*
 import com.fantamomo.git.rewriter.util.StringReader
+import org.snakeyaml.engine.v2.api.Load
+import org.snakeyaml.engine.v2.api.LoadSettings
 import java.nio.file.Path
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
+import java.time.*
 import java.util.regex.PatternSyntaxException
-import kotlin.io.path.Path
-import kotlin.io.path.readText
+import kotlin.io.path.*
 
 // turns command-line arguments into a [ParsedConfig]
 object ConfigParseEngine {
@@ -143,6 +130,9 @@ object ConfigParseEngine {
                 when (option) {
                     "-h", "--help" -> return ParsedConfig.Help
 
+                    // config
+                    "--config" -> readConfigFile(value(option))
+
                     // input
                     "-b", "--branch" -> branches += value(option)
                     "--up-to" -> upTo = once(option, upTo) { value(option) }
@@ -195,6 +185,68 @@ object ConfigParseEngine {
                     options = options,
                 )
             )
+        }
+
+        private fun readConfigFile(file: String) {
+            val path = Path(file)
+            if (path.notExists()) throw ConfigParseException("config file not found: $file")
+            if (path.isDirectory()) throw ConfigParseException("config file is a directory: $file")
+            val maxSize = 2719
+            // yep, the number was pulled out of thin air
+            if (path.fileSize() >= maxSize) throw ConfigParseException("config file is too large: $file (max $maxSize bytes)")
+            val loader = Load(LoadSettings.builder().build())
+            val yamlConfig = loader.loadFromReader(path.reader()) ?: throw ConfigParseException("config file is empty: $file")
+            println("file: $file, content: $yamlConfig")
+            if (yamlConfig !is Map<*, *>) throw ConfigParseException("config file is not a map: $file")
+
+
+            (yamlConfig["repository"] as? String)?.let { Path(it) }?.let { repository = it }
+            when (val branches = (yamlConfig["input"] as? Map<*, *>)?.get("branches")) {
+                is String -> this.branches.addAll(branches.split(';'))
+                is List<*> -> this.branches.addAll(branches.filterIsInstance<String>())
+            }
+            val scopes = yamlConfig["scope"] as? Map<*, *>
+            if (scopes != null) {
+                val range = scopes["range"] as? Map<*, *>
+                if (range != null) {
+                    val from = range["from"] as? String
+                    val to = range["to"] as? String
+                    if (from != null || to != null) {
+                        this.range = RewriteScope.CommitRange(from, to)
+                    }
+                }
+                (scopes["since"] as? String)?.let { since = time(it) }
+                (scopes["until"] as? String)?.let { until = time(it) }
+                // TODO: read conditions
+            }
+            val rules = yamlConfig["rules"] as? List<*>
+            if (rules != null) {
+                for (rule in rules) {
+                    if (rule !is Map<*, *>) continue
+                    val name = rule["name"] as? String ?: continue
+                    val ifCondition = rule["if"] as? Map<*, *> ?: continue
+                    // TODO: read conditions
+                    val action = rule["action"] as? Map<*, *> ?: continue
+                    val actionType = action["type"] as? String ?: continue
+                    val actionValue = action["value"] as? String ?: continue
+                    // TODO: add rule
+                }
+            }
+            val output = yamlConfig["output"] as? Map<*, *>
+            if (output != null) {
+                val type = output["type"] as? String
+                when (type) {
+                    "repository" -> {
+                        val path = output["path"] as? String ?: throw ConfigParseException("output path is required")
+                        setOutput(RewriteOutput.Repository(Path(path)))
+                    }
+                    "in-place" -> setOutput(RewriteOutput.InPlace)
+                    "branch" -> {
+                        val name = output["branch"] as? String ?: throw ConfigParseException("branch name is required")
+                        setOutput(RewriteOutput.Branch(name))
+                    }
+                }
+            }
         }
 
         private fun buildInput(): RewriteInput {
@@ -322,17 +374,17 @@ object ConfigParseEngine {
         }
 
         private inline fun <T : Any> once(option: String, current: T?, read: () -> T): T {
-            if (current != null) throw ConfigParseException("'$option' may be given only once")
+//            if (current != null) throw ConfigParseException("'$option' may be given only once") // TODO: get the check back to work (suspended because of yaml file)
             return read()
         }
 
         private fun setRepository(path: String) {
-            if (repository != null) throw ConfigParseException("more than one repository given")
+//            if (repository != null) throw ConfigParseException("more than one repository given") // TODO: get the check back to work (suspended because of yaml file)
             repository = Path(path)
         }
 
         private fun setOutput(value: RewriteOutput) {
-            if (output != null) throw ConfigParseException("only one of --in-place / --to-branch / --output may be given")
+//            if (output != null) throw ConfigParseException("only one of --in-place / --to-branch / --output may be given") // TODO: get the check back to work (suspended because of yaml file)
             output = value
         }
     }
