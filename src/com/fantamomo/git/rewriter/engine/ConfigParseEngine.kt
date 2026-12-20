@@ -1,24 +1,38 @@
 package com.fantamomo.git.rewriter.engine
 
+import com.fantamomo.git.rewriter.engine.config.*
 import com.fantamomo.git.rewriter.model.*
 import com.fantamomo.git.rewriter.util.StringReader
-import org.snakeyaml.engine.v2.api.Load
-import org.snakeyaml.engine.v2.api.LoadSettings
 import java.nio.file.Path
-import java.time.*
-import java.util.regex.PatternSyntaxException
-import kotlin.io.path.*
+import kotlin.io.path.Path
+import kotlin.io.path.extension
+import kotlin.io.path.readText
 
-// turns command-line arguments into a [ParsedConfig]
 object ConfigParseEngine {
 
     // the "how to use" message
     const val USAGE = """
-        Usage: git-rewriter [options] [<repository>]
+        Usage: git-rewriter [run] [options] [<repository>]
+               git-rewriter validate <config.yml>...
+               git-rewriter export [options] [--export-file <file>] [--export-format yaml|args]
+               git-rewriter help
 
         Input → Scope → Rules → Output.
-        <repository> defaults to the current directory.
-        Arguments of the form @file are replaced by the arguments in that file.
+        <repository> defaults to the current directory; name a repository called like a
+        command as ./name. Arguments of the form @file are replaced by the arguments in that file.
+
+        Commands:
+          run                          rewrite the history (the default; "run" may be left out)
+          validate                     check config files and list every problem in them
+          export                       write the configuration that the options and --config
+                                       files add up to, as a config file or as arguments
+
+        Config files:
+              --config <file>          read settings from a YAML config file (repeatable)
+          Sources apply in order: a later one replaces each setting it gives, so options after
+          --config override the file, and the file overrides options before it. Within one
+          source a setting may be given only once: two outputs on the command line are an
+          error even with a --config between them; one in the file and one as option is not.
 
         Input (default: every branch and tag):
           -b, --branch <name>          read only this branch (repeatable)
@@ -44,11 +58,12 @@ object ConfigParseEngine {
               --remove-path <glob>     remove files from the tree
               --drop                   remove the commit
 
-        Rule conditions (apply to the rule just before them; checked against the
-        original commit, so earlier rules do not affect later conditions):
+        Rule settings (apply to the rule just before them; conditions are checked against
+        the original commit, so earlier rules do not affect later conditions):
               --if-author <regex>      --if-committer <regex>   --if-message <regex>
               --if-path <glob>         --if-hash <prefix>
               --if-match <mode>        combine this rule's conditions, like --match
+              --name <text>            name the rule (shown in messages, kept by export)
 
         Example: --set-author "X <x@new>" --if-author a@old --set-author "Y <y@new>" --if-author b@old
 
@@ -58,13 +73,46 @@ object ConfigParseEngine {
           -o, --output <dir>           write the result into a new repository
 
         Options:
-          -n, --dry-run                change nothing, only report
-          -v, --verbose                report every rewritten commit
-              --no-backup              do not keep refs/original/*
+          -n, --dry-run, --no-dry-run  change nothing, only report (default: off)
+          -v, --verbose, --no-verbose  report every rewritten commit (default: off)
+              --backup, --no-backup    keep refs/original/* (default: on)
           -h, --help                   show this help
+
+        Export (only with the export command):
+              --export-file <file>     write to <file> instead of standard output
+              --export-format <f>      yaml (default) or args; an --export-file ending in
+                                       .args or .txt defaults to args (one option per line,
+                                       usable as @file)
+              --force                  overwrite an existing --export-file
+          Only what was given is exported, so a partial configuration stays partial.
+          Turn a config file into arguments: export --config c.yml --export-format args
     """.trimIndent()
 
-    fun parse(args: Array<String>): ParsedConfig = Parser(expandArgumentFiles(args.asList())).parse()
+    private enum class Command(val id: String) {
+        RUN("run"), VALIDATE("validate"), EXPORT("export"), HELP("help");
+
+        companion object {
+            fun byId(id: String?) = entries.find { it.id == id }
+        }
+    }
+
+    fun parse(args: Array<String>): ParsedConfig {
+        val expanded = expandArgumentFiles(args.asList())
+        val command = Command.byId(expanded.firstOrNull())
+        val rest = if (command == null) expanded else expanded.drop(1)
+        return when (command ?: Command.RUN) {
+            Command.HELP -> ParsedConfig.Help
+            Command.RUN -> {
+                val parser = Parser(rest, exportCommand = false)
+                if (!parser.parse()) ParsedConfig.Help else ParsedConfig.Run(parser.settings.toPlan())
+            }
+
+            Command.VALIDATE -> validate(rest)
+            Command.EXPORT -> export(rest)
+        }
+    }
+
+    fun readConfig(file: Path): ConfigLayer = YamlConfigReader.read(file)
 
     /** Replaces every `@file` argument with the shell-style arguments read from that file. */
     private fun expandArgumentFiles(args: List<String>): List<String> = args.flatMap { arg ->
@@ -82,43 +130,81 @@ object ConfigParseEngine {
         }
     }
 
-    private class Parser(private val args: List<String>) {
+    private fun validate(args: List<String>): ParsedConfig {
+        val files = mutableListOf<String>()
+        var positionalOnly = false
+        for (arg in args) when {
+            positionalOnly || arg == "-" || !arg.startsWith("-") -> files += arg
+            arg == "--" -> positionalOnly = true
+            arg == "-h" || arg == "--help" -> return ParsedConfig.Help
+            else -> throw ConfigParseException("unknown option '$arg' for validate (it takes only config files)")
+        }
+        if (files.isEmpty()) throw ConfigParseException("validate needs at least one config file, e.g. validate rewrite.yml")
+        return ParsedConfig.Validate(files.map(::validateFile))
+    }
+
+    private fun validateFile(file: String): ValidationReport {
+        val layer = try {
+            readConfig(Path(file))
+        } catch (e: ConfigFileException) {
+            return ValidationReport(file, e.issues.map(ConfigIssue::toString), complete = false)
+        }
+        val problems = try {
+            ConfigMerger().apply { merge(layer, ConfigSource.File(Path(file))) }.checkPartial()
+            emptyList()
+        } catch (e: ConfigParseException) {
+            listOf(e.message.orEmpty())
+        }
+        return ValidationReport(file, problems, complete = layer.hasRules)
+    }
+
+    private fun export(args: List<String>): ParsedConfig {
+        val parser = Parser(args, exportCommand = true)
+        if (!parser.parse()) return ParsedConfig.Help
+        val layer = parser.settings.merged
+        if (layer.settings.isEmpty()) throw ConfigParseException("nothing to export: give options or --config files")
+        parser.settings.checkPartial()
+
+        val file = parser.exportFile
+        val format = parser.exportFormat ?: when (file?.extension?.lowercase()) {
+            "args", "txt" -> ConfigExporter.Format.ARGS
+            else -> ConfigExporter.Format.YAML
+        }
+        val content = when (format) {
+            ConfigExporter.Format.YAML -> ConfigExporter.toYaml(layer)
+            ConfigExporter.Format.ARGS ->
+                if (file != null) ConfigExporter.toArgumentFile(layer) else ConfigExporter.toCommandLine(layer) + "\n"
+        }
+        return ParsedConfig.Export(content, file, parser.overwrite, complete = layer.hasRules)
+    }
+
+    private val ALIASES = mapOf(
+        "-h" to "--help", "-b" to "--branch", "-o" to "--output", "-n" to "--dry-run", "-v" to "--verbose",
+    )
+
+    private class Parser(private val args: List<String>, private val exportCommand: Boolean) {
+        val settings = ConfigMerger()
+
+        var exportFormat: ConfigExporter.Format? = null
+        var exportFile: Path? = null
+        var overwrite = false
+
         private var index = 0
 
         /** Value given as `--option=value`, consumed by the next [value] call. */
         private var inlineValue: String? = null
 
-        // input
-        private var repository: Path? = null
-        private val branches = mutableListOf<String>()
-        private var upTo: String? = null
+        /** Index of the rule the command line added last, which `--if-*` and `--name` refer to; reset by `--config`. */
+        private var currentRule: Int? = null
+        private val currentRuleSettings = mutableSetOf<String>()
 
-        // scope
-        private var range: RewriteScope.CommitRange? = null
-        private var since: Instant? = null
-        private var until: Instant? = null
-        private val matchers = mutableListOf<CommitMatcher>()
-        private var matchMode = "all"
-
-        // rules
-        private class RuleBuilder(val action: RewriteAction) {
-            val conditions = mutableListOf<CommitMatcher>()
-            var matchMode = "all"
-        }
-
-        private val rules = mutableListOf<RuleBuilder>()
-
-        // output
-        private var output: RewriteOutput? = null
-
-        private var options = RewriteOptions.DEFAULT
-
-        fun parse(): ParsedConfig {
+        /** Returns false when help was asked for. */
+        fun parse(): Boolean {
             var positionalOnly = false
             while (index < args.size) {
                 val raw = args[index++]
                 if (positionalOnly || raw == "-" || !raw.startsWith("-")) {
-                    setRepository(raw)
+                    settings.commandLine(Setting.REPOSITORY, raw, kind = "repository") { copy(repository = raw) }
                     continue
                 }
                 if (raw == "--") {
@@ -126,181 +212,130 @@ object ConfigParseEngine {
                     continue
                 }
 
-                val option = splitInlineValue(raw)
-                when (option) {
-                    "-h", "--help" -> return ParsedConfig.Help
+                val typed = splitInlineValue(raw)
+                when (val option = ALIASES[typed] ?: typed) {
+                    "--help" -> return false
 
-                    // config
-                    "--config" -> readConfigFile(value(option))
+                    "--config" -> config(value(typed))
 
                     // input
-                    "-b", "--branch" -> branches += value(option)
-                    "--up-to" -> upTo = once(option, upTo) { value(option) }
+                    "--branch" -> {
+                        val name = parse(typed, Values::branch)
+                        settings.commandLine(Setting.INPUT, typed, option, repeatable = true) { owned ->
+                            val names = (input as? RewriteInput.Selection.Branches)?.names.takeIf { owned }.orEmpty()
+                            if (name in names) throw ConfigParseException("branch '$name' is given twice")
+                            copy(input = RewriteInput.Selection.Branches(names + name))
+                        }
+                    }
+
+                    "--up-to" -> {
+                        val revision = parse(typed, Values::revision)
+                        settings.commandLine(Setting.INPUT, typed, option) { copy(input = RewriteInput.Selection.UpTo(revision)) }
+                    }
 
                     // scope
-                    "--range" -> range = once(option, range) { commitRange(option) }
-                    "--since" -> since = once(option, since) { time(option) }
-                    "--until" -> until = once(option, until) { time(option) }
-                    "--author", "--committer", "--message", "--path", "--hash" ->
-                        matchers += matcher(option.removePrefix("--"), option)
-                    "--match" -> matchMode = matchMode(option)
+                    "--range" -> parse(typed, Values::range).let { settings.commandLine(Setting.RANGE, typed) { _ -> copy(range = it) } }
+                    "--since" -> parse(typed, Values::time).let { settings.commandLine(Setting.SINCE, typed) { _ -> copy(since = it) } }
+                    "--until" -> parse(typed, Values::time).let { settings.commandLine(Setting.UNTIL, typed) { _ -> copy(until = it) } }
+                    "--match" -> parse(typed, Values::match).let { settings.commandLine(Setting.MATCH, typed) { _ -> copy(match = it) } }
+                    "--author", "--committer", "--message", "--path", "--hash" -> {
+                        val matcher = condition(option.removePrefix("--"), typed)
+                        settings.commandLine(Setting.CONDITIONS, typed, kind = "condition", repeatable = true) { owned ->
+                            copy(conditions = conditions.takeIf { owned }.orEmpty() + matcher)
+                        }
+                    }
 
                     // rules
-                    "--set-author" -> rules += RuleBuilder(RewriteAction.SetAuthor(ident(option)))
-                    "--set-committer" -> rules += RuleBuilder(RewriteAction.SetCommitter(ident(option)))
-                    "--replace-message" -> rules += RuleBuilder(RewriteAction.ReplaceMessage(regex(option), value(option)))
-                    "--remove-path" -> rules += RuleBuilder(RewriteAction.RemovePath(value(option)))
-                    "--drop" -> rules += RuleBuilder(RewriteAction.Drop)
+                    "--set-author" -> addRule(typed, RewriteAction.SetAuthor(parse(typed, Values::ident)))
+                    "--set-committer" -> addRule(typed, RewriteAction.SetCommitter(parse(typed, Values::ident)))
+                    "--remove-path" -> addRule(typed, RewriteAction.RemovePath(parse(typed, Values::glob)))
+                    "--drop" -> addRule(typed, RewriteAction.Drop)
+                    "--replace-message" -> {
+                        val regex = parse(typed, Values::regex)
+                        val replacement = parse(typed) { Values.replacement(regex, it) }
+                        addRule(typed, RewriteAction.ReplaceMessage(regex, replacement))
+                    }
 
-                    // rule conditions
-                    "--if-author", "--if-committer", "--if-message", "--if-path", "--if-hash" ->
-                        lastRule(option).conditions += matcher(option.removePrefix("--if-"), option)
-                    "--if-match" -> lastRule(option).matchMode = matchMode(option)
+                    // rule settings
+                    "--if-author", "--if-committer", "--if-message", "--if-path", "--if-hash" -> {
+                        val matcher = condition(option.removePrefix("--if-"), typed)
+                        editRule(typed, repeatable = true) { copy(conditions = conditions + matcher) }
+                    }
+
+                    "--if-match" -> {
+                        val mode = parse(typed, Values::match)
+                        editRule(typed) { copy(match = mode) }
+                    }
+
+                    "--name" -> {
+                        val name = parse(typed) { Values.text(it, "a rule name") }
+                        val taken = settings.merged.rules.orEmpty().withIndex().find { (i, rule) -> i != currentRule && rule.name == name }
+                        if (taken != null) throw ConfigParseException("rule name '$name' is already used by rule ${taken.index + 1}")
+                        editRule(typed) { copy(name = name) }
+                    }
 
                     // output
-                    "--in-place" -> setOutput(RewriteOutput.InPlace)
-                    "--to-branch" -> setOutput(RewriteOutput.Branch(value(option)))
-                    "-o", "--output" -> setOutput(RewriteOutput.Repository(Path(value(option))))
+                    "--in-place" -> settings.commandLine(Setting.OUTPUT, typed) { copy(output = RewriteOutput.InPlace) }
+                    "--to-branch" -> parse(typed, Values::branch).let {
+                        settings.commandLine(Setting.OUTPUT, typed) { _ -> copy(output = RewriteOutput.Branch(it)) }
+                    }
+
+                    "--output" -> parse(typed) { Path(Values.text(it, "the output path")) }.let {
+                        settings.commandLine(Setting.OUTPUT, typed) { _ -> copy(output = RewriteOutput.Repository(it)) }
+                    }
 
                     // options
-                    "-n", "--dry-run" -> options = options.copy(dryRun = true)
-                    "-v", "--verbose" -> options = options.copy(verbose = true)
-                    "--no-backup" -> options = options.copy(backup = false)
+                    "--dry-run", "--no-dry-run" -> settings.commandLine(Setting.DRY_RUN, typed) { copy(dryRun = option == "--dry-run") }
+                    "--verbose", "--no-verbose" -> settings.commandLine(Setting.VERBOSE, typed) { copy(verbose = option == "--verbose") }
+                    "--backup", "--no-backup" -> settings.commandLine(Setting.BACKUP, typed) { copy(backup = option == "--backup") }
 
-                    else -> throw ConfigParseException("unknown option '$option'")
+                    // export
+                    "--export-format", "--export-file", "--force" -> {
+                        if (!exportCommand) throw ConfigParseException("'$typed' only works with the export command")
+                        when (option) {
+                            "--export-format" -> exportFormat = once(typed, exportFormat) { parse(typed, ConfigExporter.Format::parse) }
+                            "--export-file" -> exportFile = once(typed, exportFile) { parse(typed) { Path(Values.text(it, "the export file")) } }
+                            else -> overwrite = once(typed, true.takeIf { overwrite }) { true }
+                        }
+                    }
+
+                    else -> throw ConfigParseException("unknown option '$typed'")
                 }
-                if (inlineValue != null) throw ConfigParseException("option '$option' takes no value")
+                if (inlineValue != null) throw ConfigParseException("option '$typed' takes no value")
             }
-
-            if (rules.isEmpty()) throw ConfigParseException("nothing to do: give at least one rule (see --help)")
-
-            return ParsedConfig.Run(
-                RewritePlan(
-                    input = buildInput(),
-                    scope = buildScope(),
-                    rules = rules.mapIndexed { i, rule ->
-                        RewriteRule(rule.action, groupMatcher(rule.conditions, rule.matchMode, "--if-match", "rule ${i + 1}"))
-                    },
-                    output = output ?: RewriteOutput.InPlace,
-                    options = options,
-                )
-            )
+            return true
         }
 
-        private fun readConfigFile(file: String) {
+        private fun config(file: String) {
             val path = Path(file)
-            if (path.notExists()) throw ConfigParseException("config file not found: $file")
-            if (path.isDirectory()) throw ConfigParseException("config file is a directory: $file")
-            val maxSize = 2719
-            // yep, the number was pulled out of thin air
-            if (path.fileSize() >= maxSize) throw ConfigParseException("config file is too large: $file (max $maxSize bytes)")
-            val loader = Load(LoadSettings.builder().build())
-            val yamlConfig = loader.loadFromReader(path.reader()) ?: throw ConfigParseException("config file is empty: $file")
-            println("file: $file, content: $yamlConfig")
-            if (yamlConfig !is Map<*, *>) throw ConfigParseException("config file is not a map: $file")
+            settings.merge(readConfig(path), ConfigSource.File(path))
+            // rule settings after a config file must not silently attach to a rule given before it
+            currentRule = null
+        }
 
+        private fun addRule(option: String, action: RewriteAction) {
+            settings.commandLine(Setting.RULES, option, kind = "rule", repeatable = true) { owned ->
+                copy(rules = rules.takeIf { owned }.orEmpty() + RuleSpec(action))
+            }
+            currentRule = settings.merged.rules!!.lastIndex
+            currentRuleSettings.clear()
+        }
 
-            (yamlConfig["repository"] as? String)?.let { Path(it) }?.let { repository = it }
-            when (val branches = (yamlConfig["input"] as? Map<*, *>)?.get("branches")) {
-                is String -> this.branches.addAll(branches.split(';'))
-                is List<*> -> this.branches.addAll(branches.filterIsInstance<String>())
-            }
-            val scopes = yamlConfig["scope"] as? Map<*, *>
-            if (scopes != null) {
-                val range = scopes["range"] as? Map<*, *>
-                if (range != null) {
-                    val from = range["from"] as? String
-                    val to = range["to"] as? String
-                    if (from != null || to != null) {
-                        this.range = RewriteScope.CommitRange(from, to)
-                    }
-                }
-                (scopes["since"] as? String)?.let { since = time(it) }
-                (scopes["until"] as? String)?.let { until = time(it) }
-                // TODO: read conditions
-            }
-            val rules = yamlConfig["rules"] as? List<*>
-            if (rules != null) {
-                for (rule in rules) {
-                    if (rule !is Map<*, *>) continue
-                    val name = rule["name"] as? String ?: continue
-                    val ifCondition = rule["if"] as? Map<*, *> ?: continue
-                    // TODO: read conditions
-                    val action = rule["action"] as? Map<*, *> ?: continue
-                    val actionType = action["type"] as? String ?: continue
-                    val actionValue = action["value"] as? String ?: continue
-                    // TODO: add rule
-                }
-            }
-            val output = yamlConfig["output"] as? Map<*, *>
-            if (output != null) {
-                val type = output["type"] as? String
-                when (type) {
-                    "repository" -> {
-                        val path = output["path"] as? String ?: throw ConfigParseException("output path is required")
-                        setOutput(RewriteOutput.Repository(Path(path)))
-                    }
-                    "in-place" -> setOutput(RewriteOutput.InPlace)
-                    "branch" -> {
-                        val name = output["branch"] as? String ?: throw ConfigParseException("branch name is required")
-                        setOutput(RewriteOutput.Branch(name))
-                    }
-                }
+        private fun editRule(option: String, repeatable: Boolean = false, change: RuleSpec.() -> RuleSpec) {
+            val index = currentRule ?: throw ConfigParseException(
+                "'$option' must follow a rule given on the command line, e.g. --drop $option ... " +
+                    "(a --config in between ends the rule)"
+            )
+            if (!repeatable && !currentRuleSettings.add(option)) throw ConfigParseException("'$option' may be given only once per rule")
+            settings.amend {
+                copy(rules = rules!!.toMutableList().also { it[index] = it[index].change() })
             }
         }
 
-        private fun buildInput(): RewriteInput {
-            if (branches.isNotEmpty() && upTo != null) {
-                throw ConfigParseException("--branch and --up-to cannot be combined")
-            }
-            val selection = when {
-                branches.isNotEmpty() -> RewriteInput.Selection.Branches(branches.distinct())
-                upTo != null -> RewriteInput.Selection.UpTo(upTo!!)
-                else -> RewriteInput.Selection.AllRefs
-            }
-            return RewriteInput(repository ?: Path("."), selection)
+        private fun condition(field: String, option: String): CommitMatcher {
+            val kind = requireNotNull(ConditionField.byId(field)) { "unknown condition field '$field'" }
+            return parse(option, kind::matcher)
         }
-
-        private fun buildScope(): RewriteScope {
-            val time = if (since == null && until == null) null else try {
-                RewriteScope.TimeRange(since, until)
-            } catch (e: IllegalArgumentException) {
-                throw ConfigParseException("invalid time range: ${e.message}", e)
-            }
-            return RewriteScope(range, time, groupMatcher(matchers, matchMode, "--match", "scope"))
-        }
-
-        // combines [matchers] according to [mode]; [option] and [owner] are only used in error messages
-        private fun groupMatcher(
-            matchers: List<CommitMatcher>,
-            mode: String,
-            option: String,
-            owner: String,
-        ): GroupMatcher<CommitMatcher> {
-            val list = matchers.toList()
-            if (list.isEmpty()) return GroupMatcher.Any
-
-            val name = mode.substringBefore(':')
-            val count by lazy {
-                mode.substringAfter(':', "").toIntOrNull()
-                    ?: throw ConfigParseException("$option $name needs a count, e.g. $name:2 ($owner)")
-            }
-            return try {
-                when (name) {
-                    "all" -> GroupMatcher.AllOf(list)
-                    "any" -> GroupMatcher.AnyOf(list)
-                    "at-least" -> GroupMatcher.AtLeast(list, count)
-                    "at-most" -> GroupMatcher.AtMost(list, count)
-                    "exactly" -> GroupMatcher.Exactly(list, count)
-                    else -> throw ConfigParseException("unknown $option mode '$mode' ($owner)")
-                }
-            } catch (e: IllegalArgumentException) {
-                throw ConfigParseException("invalid $option '$mode' ($owner): ${e.message}", e)
-            }
-        }
-
-        private fun lastRule(option: String): RuleBuilder =
-            rules.lastOrNull() ?: throw ConfigParseException("'$option' must follow a rule, e.g. --drop $option ...")
 
         private fun splitInlineValue(raw: String): String {
             val eq = raw.indexOf('=')
@@ -318,74 +353,19 @@ object ConfigParseEngine {
             return args[index++]
         }
 
-        // reads the value of a matcher option; [kind] is author, committer, message, path or hash
-        private fun matcher(kind: String, option: String): CommitMatcher = when (kind) {
-            "author" -> CommitMatcher.Author(regex(option))
-            "committer" -> CommitMatcher.Committer(regex(option))
-            "message" -> CommitMatcher.Message(regex(option))
-            "path" -> CommitMatcher.Path(value(option))
-            "hash" -> CommitMatcher.Hash(value(option))
-            else -> error("unknown matcher kind '$kind'")
-        }
-
-        @Suppress("PrivatePropertyName")
-        private val MATCH_MODE = Regex("all|any|(at-least|at-most|exactly):\\d+")
-
-        private fun matchMode(option: String): String {
-            val mode = value(option)
-            if (!MATCH_MODE.matches(mode)) {
-                throw ConfigParseException("invalid $option '$mode': use all, any, at-least:N, at-most:N or exactly:N")
-            }
-            return mode
-        }
-
-        private fun regex(option: String): Regex {
-            val pattern = value(option)
+        /** Reads the next value of [option] and checks it with [check], which throws [IllegalArgumentException]. */
+        private inline fun <T> parse(option: String, check: (String) -> T): T {
+            val value = value(option)
             return try {
-                Regex(pattern)
-            } catch (e: PatternSyntaxException) {
-                throw ConfigParseException("invalid regex for '$option': ${e.description}", e)
+                check(value)
+            } catch (e: IllegalArgumentException) {
+                throw ConfigParseException("invalid value for '$option': ${e.message}", e)
             }
-        }
-
-        private fun ident(option: String): PersonIdent = try {
-            PersonIdent.parse(value(option))
-        } catch (e: IllegalArgumentException) {
-            throw ConfigParseException("invalid value for '$option': ${e.message}", e)
-        }
-
-        private fun commitRange(option: String): RewriteScope.CommitRange {
-            val text = value(option)
-            if (!text.contains("..")) throw ConfigParseException("'$option' expects <from>..<to>, got '$text'")
-            val from = text.substringBefore("..").ifEmpty { null }
-            val to = text.substringAfter("..").ifEmpty { null }
-            if (from == null && to == null) throw ConfigParseException("'$option' needs at least one end")
-            return RewriteScope.CommitRange(from, to)
-        }
-
-        private fun time(option: String): Instant {
-            val text = value(option)
-            val zone = ZoneId.systemDefault()
-            return runCatching { Instant.parse(text) }.getOrNull()
-                ?: runCatching { OffsetDateTime.parse(text).toInstant() }.getOrNull()
-                ?: runCatching { LocalDateTime.parse(text).atZone(zone).toInstant() }.getOrNull()
-                ?: runCatching { LocalDate.parse(text).atStartOfDay(zone).toInstant() }.getOrNull()
-                ?: throw ConfigParseException("invalid date for '$option': '$text'")
         }
 
         private inline fun <T : Any> once(option: String, current: T?, read: () -> T): T {
-//            if (current != null) throw ConfigParseException("'$option' may be given only once") // TODO: get the check back to work (suspended because of yaml file)
+            if (current != null) throw ConfigParseException("'$option' may be given only once")
             return read()
-        }
-
-        private fun setRepository(path: String) {
-//            if (repository != null) throw ConfigParseException("more than one repository given") // TODO: get the check back to work (suspended because of yaml file)
-            repository = Path(path)
-        }
-
-        private fun setOutput(value: RewriteOutput) {
-//            if (output != null) throw ConfigParseException("only one of --in-place / --to-branch / --output may be given") // TODO: get the check back to work (suspended because of yaml file)
-            output = value
         }
     }
 }

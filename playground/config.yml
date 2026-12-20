@@ -1,0 +1,28 @@
+# git-rewriter configuration
+version: 1
+
+repository: playground/repo
+
+rules:
+  - name: author-alice-to-fantamomo
+    if:
+      conditions:
+        - field: author
+          regex: .*alice@example.com.*
+    action:
+      type: set-author
+      value: Fantamomo <git@fantamomo.com>
+  - name: commiter-alice-to-fantamomo
+    if:
+      conditions:
+        - field: committer
+          regex: .*alice@example.com.*
+    action:
+      type: set-committer
+      value: Fantamomo <git@fantamomo.com>
+
+output:
+  type: in-place
+
+options:
+  dry-run: false
