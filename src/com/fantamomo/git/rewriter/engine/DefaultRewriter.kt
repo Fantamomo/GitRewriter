@@ -34,6 +34,7 @@ private class Execution(
     private var matched = 0
     private var rewritten = 0
     private var dropped = 0
+    private var strippedSignatures = 0
 
     private var start: Instant? = null
     private var finished: Instant? = null
@@ -66,6 +67,7 @@ private class Execution(
         finished = Clock.System.now()
         val duration = finished!! - start!!
         log.info("Finished executing of $plan in $duration")
+        log.info("$matched commits have been matched, $strippedSignatures commits have been stripped of their signatures, $rewritten commits have been rewritten, $dropped commits have been dropped")
         return RewriteResult(replacements.size, rewritten, dropped, updates, matched, preview)
     }
 
@@ -122,6 +124,9 @@ private class Execution(
         if (rules.isEmpty() && unchanged) {
             log.debug("$commitId does not match any rules or needs to be rewritten")
             return listOf(commit.copy())
+        }
+        if (commit.rawGpgSignature != null) {
+            strippedSignatures++
         }
         val builder = CommitBuilder().apply {
             @Suppress("UsePropertyAccessSyntax") // IntelliJ falsely reports this as a warning, but using property access syntax ends with a val can not be reassigned
