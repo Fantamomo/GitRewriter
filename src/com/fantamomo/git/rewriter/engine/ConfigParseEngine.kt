@@ -306,6 +306,8 @@ object ConfigParseEngine {
                     "--log-level" -> settings.commandLine(Setting.LOG_LEVEL, typed) { copy(logLevel = parse(typed, LogLevel::parse)) }
                     "--log-file" -> settings.commandLine(Setting.LOG_FILE, typed) { copy(logFile = parse(typed) { Path(Values.text(it, "the log file")) }) }
                     "--no-log-file" -> settings.commandLine(Setting.LOG_FILE, typed) { copy(logFile = NoOpPath) }
+                    "--remove-empty-commits", "--no-remove-empty-commits" ->
+                        settings.commandLine(Setting.REMOVE_EMPTY_COMMITS, typed) { copy(removeEmptyCommits = option == "--remove-empty-commits") }
 
                     else -> throw ConfigParseException("unknown option '$typed'")
                 }

@@ -2,8 +2,16 @@ package com.fantamomo.git.rewriter.model
 
 import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.revwalk.RevCommit
+import java.nio.file.FileSystems
+import java.nio.file.Path as FilePath
 
-class CommitEdit(val original: RevCommit, val builder: CommitBuilder) {
+class CommitEdit(
+    val original: RevCommit,
+    val builder: CommitBuilder,
+    val trees: TreeStore,
+    val commitContext: CommitContext,
+    val plan: RewritePlan
+) {
     var dropped = false
         private set
 
@@ -38,7 +46,21 @@ fun interface RewriteAction {
     }
 
     // removes every file matching the glob [glob] from the commit's tree
-    data class RemovePath(val glob: String) : Pending
+    data class RemovePath(val glob: String) : RewriteAction {
+        private val matcher by lazy { FileSystems.getDefault().getPathMatcher("glob:$glob") }
+
+        override fun apply(edit: CommitEdit) {
+            // if all files that changed in this commit match the glob, drop the commit
+            // but only if edit.plan.options.removeEmptyCommits is true
+            if (edit.plan.options.removeEmptyCommits && edit.commitContext.changedPaths.all { matcher.matches(FilePath.of(it)) }) {
+                edit.drop()
+                return
+            }
+
+            @Suppress("UsePropertyAccessSyntax") // IntelliJ is wrong here
+            edit.builder.setTreeId(edit.trees.removeFiles(edit.builder.treeId, this) { matcher.matches(FilePath.of(it)) })
+        }
+    }
 
     // removes the commit; its children are re-parented onto its parents
     data object Drop : RewriteAction {

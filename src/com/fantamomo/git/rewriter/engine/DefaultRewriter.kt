@@ -4,6 +4,7 @@ import com.fantamomo.git.rewriter.log.Logger
 import com.fantamomo.git.rewriter.model.*
 import com.fantamomo.git.rewriter.model.RewriteInput.Selection
 import com.fantamomo.git.rewriter.util.LoggingProgressMonitor
+import com.github.syari.kgit.KGit
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.*
 import org.eclipse.jgit.revwalk.RevCommit
@@ -19,7 +20,11 @@ object DefaultRewriter : Rewriter {
         Git.open(plan.input.repository.toFile()).use { git ->
             val repo = git.repository
             val writer = if (plan.options.dryRun) ObjectInserter.Formatter() else repo.newObjectInserter()
-            writer.use { Execution(plan, repo, it, logger).execute() }
+            writer.use {
+                // a Formatter cannot read; otherwise read through the inserter to see its unflushed objects
+                val reader = if (plan.options.dryRun) repo.newObjectReader() else it.newReader()
+                reader.use { reader -> Execution(plan, repo, it, reader, logger).execute() }
+            }
         }
 }
 
@@ -27,8 +32,10 @@ private class Execution(
     val plan: RewritePlan,
     val repo: Repository,
     val writer: ObjectInserter,
+    reader: ObjectReader,
     val log: Logger,
 ) {
+    private val trees = TreeStore(reader, writer, plan.options.dryRun)
     private val preview = plan.rules.any { it.action is RewriteAction.Pending }
     private val replacements = mutableMapOf<ObjectId, List<ObjectId>>()
     private var matched = 0
@@ -138,7 +145,7 @@ private class Execution(
             message = commit.fullMessage
         }
         val before = builder.build()
-        val edit = CommitEdit(commit, builder)
+        val edit = CommitEdit(commit, builder, trees, context, plan)
         log.debug("$commitId matches ${rules.size} rules " + if (rules.isNotEmpty()) "(${rules.joinToString { it.name ?: "${it.action}" }})" else "")
         for (rule in rules) {
             rule.action.apply(edit)
@@ -217,7 +224,13 @@ private class Execution(
                 result[name] = new.name
             }
 
-            is RewriteOutput.Repository -> error("New repository output is not implemented")
+            is RewriteOutput.Repository -> {
+                val newRepo = KGit.init {
+                    setDirectory(output.path.toFile())
+                    setBare(repo.isBare)
+                }
+                TODO("New repository output is not implemented")
+            }
         }
         if (!plan.options.dryRun && changes.isNotEmpty()) {
             writer.flush()

@@ -106,6 +106,7 @@ class ConfigMerger {
         verbose = merged.verbose ?: RewriteOptions.DEFAULT.verbose,
         backup = merged.backup ?: RewriteOptions.DEFAULT.backup,
         logLevel = merged.logLevel ?: RewriteOptions.DEFAULT.logLevel,
-        logFile = merged.logFile ?: RewriteOptions.DEFAULT.logFile
+        logFile = merged.logFile ?: RewriteOptions.DEFAULT.logFile,
+        removeEmptyCommits = merged.removeEmptyCommits ?: RewriteOptions.DEFAULT.removeEmptyCommits
     )
 }

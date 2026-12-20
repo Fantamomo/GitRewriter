@@ -55,6 +55,45 @@ class DefaultRewriterTest {
         assertEquals(listOf("third", "edited", "first"), git.log().call().map { it.fullMessage })
     }
 
+    @Test
+    fun removePathDropsMatchingFilesAndEmptyDirectories() {
+        val dir = createTempDirectory().toFile()
+        try {
+            Git.init().setDirectory(dir).setInitialBranch("main").call().use { git ->
+                dir.resolve("secrets").mkdirs()
+                dir.resolve("src").mkdirs()
+                dir.resolve("secrets/key.env").writeText("key")
+                dir.resolve("src/main.kt").writeText("main")
+                dir.resolve("src/.env").writeText("env")
+                git.add().addFilepattern(".").call()
+                git.commit().setMessage("add").setSign(false).call()
+                val repo = git.repository
+                val plan = RewritePlan(
+                    RewriteInput(repo.workTree.toPath()),
+                    RewriteScope(),
+                    listOf(
+                        RewriteRule("env", RewriteAction.RemovePath("**/.env")),
+                        RewriteRule("secrets", RewriteAction.RemovePath("secrets/**")),
+                    ),
+                    RewriteOutput.InPlace,
+                    RewriteOptions(dryRun = true),
+                )
+                val preview = DefaultRewriter.rewrite(plan)
+                assertEquals(1, preview.rewrittenCommits)
+                assertEquals(preview, DefaultRewriter.rewrite(plan.copy(options = RewriteOptions())))
+                val head = repo.parseCommit(repo.resolve("HEAD"))
+                val paths = org.eclipse.jgit.treewalk.TreeWalk(repo).use { walk ->
+                    walk.addTree(head.tree)
+                    walk.isRecursive = true
+                    buildList { while (walk.next()) add(walk.pathString) }
+                }
+                assertEquals(listOf("src/main.kt"), paths)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Ignore
     @Test
     fun cliPreviewDoesNotExecutePendingActions() = history { git ->

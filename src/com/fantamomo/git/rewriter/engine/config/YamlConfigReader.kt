@@ -414,6 +414,7 @@ internal class YamlConfigReader private constructor(private val baseDir: Path?) 
             backup = s["backup"]?.let { boolean(it, s.at("backup")) },
             logLevel = s["log-level"]?.let { value(it, s.at("log-level"), LogLevel::parse) },
             logFile = s["log-file"]?.let { logFile(it, s.at("log-file")) },
+            removeEmptyCommits = s["remove-empty-commits"]?.let { boolean(it, s.at("remove-empty-commits")) },
         )
     }
 }
