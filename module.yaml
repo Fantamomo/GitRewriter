@@ -11,6 +11,8 @@ dependencies:
   - org.jetbrains.kotlinx:kotlinx-io-core:0.9.3
   - org.jetbrains.kotlinx:kotlinx-io-bytestring:0.9.3
   - com.squareup.okio:okio:3.18.2
+  # YAML 1.2 configuration files
+  - org.snakeyaml:snakeyaml-engine:2.10
   # Logging backend for JGit (uses SLF4J)
   - org.slf4j:slf4j-simple:2.0.20
 
