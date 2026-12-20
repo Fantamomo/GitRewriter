@@ -42,6 +42,7 @@ private class Execution(
     private var rewritten = 0
     private var dropped = 0
     private var strippedSignatures = 0
+    private val ruleHits = IntArray(plan.rules.size)
 
     private var start: Instant? = null
     private var finished: Instant? = null
@@ -75,6 +76,15 @@ private class Execution(
         val duration = finished!! - start!!
         log.info("Finished executing of $plan in $duration")
         log.info("$matched commits have been matched, $strippedSignatures commits have been stripped of their signatures, $rewritten commits have been rewritten, $dropped commits have been dropped")
+        for ([index, hits] in ruleHits.withIndex()) {
+            val rule = plan.rules[index]
+            val name = rule.name ?: "#$index"
+            if (hits == 0) {
+                log.warning("Rule $name has not matched any commits")
+            } else {
+                log.info("Rule $name has matched $hits commits")
+            }
+        }
         return RewriteResult(replacements.size, rewritten, dropped, updates, matched, preview)
     }
 
@@ -119,7 +129,11 @@ private class Execution(
         val date = commit.committerIdent.whenAsInstant
         val eligible = inRange && time?.since?.isAfter(date) != true &&
                 time?.until?.isBefore(date) != true && plan.scope.matcher.matches(context)
-        val rules = if (eligible) plan.rules.filter { it.condition.matches(context) } else emptyList()
+        val rules = if (eligible) plan.rules.filterIndexed { index, rule ->
+            val matches = rule.condition.matches(context)
+            if (matches) ruleHits[index]++
+            matches
+        } else emptyList()
         if (rules.isNotEmpty()) matched++
         if (preview) {
             if (rules.isNotEmpty() && plan.options.verbose) println("Matched ${commit.name}")
