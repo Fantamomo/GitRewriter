@@ -107,10 +107,16 @@ private class Execution(
         log.info("collecting inputs for $selection")
         val (value, duration) = measureTimedValue {
             when (selection) {
-                Selection.AllRefs ->
+                Selection.AllRefs -> repo.newObjectReader().use { objectReader ->
                     repo.refDatabase.getRefsByPrefix(Constants.R_HEADS, Constants.R_TAGS)
                         .filterNot { it.isSymbolic }
                         .associate { it.name to (repo.refDatabase.peel(it).peeledObjectId ?: it.objectId) }
+                        .filter { [name, id] ->
+                            val ignore = objectReader.open(id).type != Constants.OBJ_COMMIT
+                            if (ignore) log.info("skipping $name because it does not point to a commit")
+                            !ignore
+                        }
+                }
 
                 is Selection.Branches -> selection.names.associate { branch ->
                     val name = Constants.R_HEADS + branch
@@ -202,6 +208,25 @@ private class Execution(
         }
     }
 
+    private fun retag(tagId: ObjectId, commit: ObjectId): ObjectId = RevWalk(repo).use { walk ->
+        val tag = walk.parseTag(tagId)
+        require(tag.`object`.type == Constants.OBJ_COMMIT) { "Tag ${tag.name} does not point to a commit" }
+        if (tag.rawGpgSignature != null) {
+            strippedSignatures++
+            log.warning("the signature of tag ${tag.tagName} was stripped")
+        }
+        val bytes = TagBuilder().apply {
+            setObjectId(commit, Constants.OBJ_COMMIT)
+            this.tag = tag.tagName
+            tagger = tag.taggerIdent
+            message = tag.fullMessage
+        }.build()
+        val id = if (plan.options.dryRun) writer.idFor(Constants.OBJ_TAG, bytes)
+        else writer.insert(Constants.OBJ_TAG, bytes)
+        log.info("rewrote tag ${tag.tagName}: ${tagId.name} -> ${id.name}")
+        id
+    }
+
     private fun publish(inputs: Map<String, ObjectId>): Map<String, String> {
         log.info(
             "publishing rewritten commits " + when (plan.output) {
@@ -216,7 +241,7 @@ private class Execution(
         fun schedule(name: String, old: ObjectId, new: ObjectId) {
             require(Repository.isValidRefName(name)) { "Invalid ref: $name" }
             require((repo.exactRef(name)?.objectId ?: ObjectId.zeroId()) == old) {
-                "Ref already exists, changed, or is an annotated tag: $name"
+                "Ref already exists or changed during the rewrite:: $name"
             }
             changes += org.eclipse.jgit.transport.ReceiveCommand(old, new, name)
         }
@@ -231,9 +256,11 @@ private class Execution(
                 require(name.startsWith(Constants.R_HEADS) || name.startsWith(Constants.R_TAGS)) {
                     "Use branch output for a revision without a local ref"
                 }
-                if (plan.options.backup) schedule("refs/original/$name", ObjectId.zeroId(), old)
-                schedule(name, old, new)
-                result[name] = new.name
+                val current = repo.exactRef(name)?.objectId ?: ObjectId.zeroId()
+                val [from, to] = if (current != old && name.startsWith(Constants.R_TAGS)) current to retag(current, new) else old to new
+                if (plan.options.backup) schedule("refs/original/$name", ObjectId.zeroId(), from)
+                schedule(name, from, to)
+                result[name] = to.name
             }
 
             is RewriteOutput.Branch -> {
@@ -265,11 +292,13 @@ private class Execution(
             }
             log.info("published rewritten commits in ${Clock.System.now() - start}")
         } else {
-            log.info("skipping publishing rewritten commits because " + when {
-                plan.options.dryRun && changes.isEmpty() -> "it is a dry run and there are no changes"
-                changes.isEmpty() -> "there are no changes"
-                else -> "it is a dry run"
-            })
+            log.info(
+                "skipping publishing rewritten commits because " + when {
+                    plan.options.dryRun && changes.isEmpty() -> "it is a dry run and there are no changes"
+                    changes.isEmpty() -> "there are no changes"
+                    else -> "it is a dry run"
+                }
+            )
         }
         return result
     }
