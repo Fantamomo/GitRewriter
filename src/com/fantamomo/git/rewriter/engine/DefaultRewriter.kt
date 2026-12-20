@@ -3,12 +3,16 @@ package com.fantamomo.git.rewriter.engine
 import com.fantamomo.git.rewriter.log.Logger
 import com.fantamomo.git.rewriter.model.*
 import com.fantamomo.git.rewriter.model.RewriteInput.Selection
+import com.fantamomo.git.rewriter.util.LoggingProgressMonitor
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.*
 import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevSort
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlin.time.measureTimedValue
 
 object DefaultRewriter : Rewriter {
     override fun rewrite(plan: RewritePlan, logger: Logger): RewriteResult =
@@ -31,8 +35,16 @@ private class Execution(
     private var rewritten = 0
     private var dropped = 0
 
+    private var start: Instant? = null
+    private var finished: Instant? = null
+
     fun execute(): RewriteResult {
         require(!preview || plan.options.dryRun) { "CLI actions are not implemented. Use --dry-run to preview matches." }
+        if (finished != null) throw IllegalStateException("Already executed")
+        if (start != null) throw IllegalStateException("Already executing")
+        start = Clock.System.now()
+        log.info("Starting the executing of $plan")
+        if (plan.options.dryRun) log.info("Executing in dry-run mode")
         val inputs = inputs()
         val range = plan.scope.range
         val excluded = range?.from?.let(::ancestors).orEmpty()
@@ -41,12 +53,19 @@ private class Execution(
             walk.sort(RevSort.TOPO)
             walk.sort(RevSort.REVERSE, true)
             for (id in inputs.values) walk.markStart(walk.parseCommit(id))
+            val monitor = LoggingProgressMonitor("rewrite", log)
+            monitor.beginTask("processing commits", ProgressMonitor.UNKNOWN)
             for (commit in walk) {
                 val inRange = commit !in excluded && (included == null || commit in included)
                 replacements[commit.copy()] = process(commit, inRange)
+                monitor.update(1)
             }
+            monitor.endTask()
         }
         val updates = if (preview) emptyMap() else publish(inputs)
+        finished = Clock.System.now()
+        val duration = finished!! - start!!
+        log.info("Finished executing of $plan in $duration")
         return RewriteResult(replacements.size, rewritten, dropped, updates, matched, preview)
     }
 
@@ -57,24 +76,35 @@ private class Execution(
         walk.mapTo(hashSetOf()) { it.copy() }
     }
 
-    private fun inputs(): Map<String, ObjectId> = when (val selection = plan.input.selection) {
-        Selection.AllRefs -> repo.refDatabase.getRefsByPrefix(Constants.R_HEADS, Constants.R_TAGS)
-            .filterNot { it.isSymbolic }
-            .associate { it.name to (repo.refDatabase.peel(it).peeledObjectId ?: it.objectId) }
+    private fun inputs(): Map<String, ObjectId> {
+        val selection = plan.input.selection
+        log.info("collecting inputs for $selection")
+        val (value, duration) = measureTimedValue {
+            when (selection) {
+                Selection.AllRefs ->
+                    repo.refDatabase.getRefsByPrefix(Constants.R_HEADS, Constants.R_TAGS)
+                        .filterNot { it.isSymbolic }
+                        .associate { it.name to (repo.refDatabase.peel(it).peeledObjectId ?: it.objectId) }
 
-        is Selection.Branches -> selection.names.associate { branch ->
-            val name = Constants.R_HEADS + branch
-            name to requireNotNull(repo.exactRef(name)?.objectId) { "Unknown branch: $branch" }
-        }
+                is Selection.Branches -> selection.names.associate { branch ->
+                    val name = Constants.R_HEADS + branch
+                    name to requireNotNull(repo.exactRef(name)?.objectId) { "Unknown branch: $branch" }
+                }
 
-        is Selection.UpTo -> {
-            val rev = selection.revision
-            val name = repo.findRef(rev)?.leaf?.name ?: rev
-            mapOf(name to requireNotNull(repo.resolve("$rev^{commit}")) { "Unknown commit: $rev" })
+                is Selection.UpTo -> {
+                    val rev = selection.revision
+                    val name = repo.findRef(rev)?.leaf?.name ?: rev
+                    mapOf(name to requireNotNull(repo.resolve("$rev^{commit}")) { "Unknown commit: $rev" })
+                }
+            }
         }
+        log.info("resolved ${value.size} inputs in $duration")
+        return value
     }
 
     private fun process(commit: RevCommit, inRange: Boolean): List<ObjectId> {
+        val commitId = commit.name()
+        log.debug("processing $commitId (inRange: $inRange)")
         val context = CommitContext(commit) { changedPaths(commit) }
         val time = plan.scope.time
         val date = commit.committerIdent.whenAsInstant
@@ -89,21 +119,26 @@ private class Execution(
 
         val parents = commit.parents.flatMap { replacements.getValue(it) }.distinct()
         val unchanged = parents == commit.parents.toList()
-        if (rules.isEmpty() && unchanged) return listOf(commit.copy())
-        @Suppress("UsePropertyAccessSyntax") // IntelliJ falsely reports this as a warning, but using property access syntax ends with a val can not be reassigned
+        if (rules.isEmpty() && unchanged) {
+            log.debug("$commitId does not match any rules or needs to be rewritten")
+            return listOf(commit.copy())
+        }
         val builder = CommitBuilder().apply {
+            @Suppress("UsePropertyAccessSyntax") // IntelliJ falsely reports this as a warning, but using property access syntax ends with a val can not be reassigned
             setTreeId(commit.tree)
             setParentIds(parents)
-            setAuthor(commit.authorIdent)
-            setCommitter(commit.committerIdent)
-            setEncoding(commit.encoding)
-            setMessage(commit.fullMessage)
+            author = commit.authorIdent
+            committer = commit.committerIdent
+            encoding = commit.encoding
+            message = commit.fullMessage
         }
         val before = builder.build()
         val edit = CommitEdit(commit, builder)
+        log.debug("$commitId matches ${rules.size} rules " + if (rules.isNotEmpty()) "(${rules.joinToString { it.name ?: "${it.action}" }})" else "")
         for (rule in rules) {
             rule.action.apply(edit)
             if (edit.dropped) {
+                log.info("$rule dropped $commitId")
                 dropped++
                 if (plan.options.verbose) println("Dropped ${commit.name}")
                 return parents
@@ -134,6 +169,14 @@ private class Execution(
     }
 
     private fun publish(inputs: Map<String, ObjectId>): Map<String, String> {
+        log.info(
+            "publishing rewritten commits " + when (plan.output) {
+                is RewriteOutput.Branch -> "in branch ${plan.output.name}"
+                RewriteOutput.InPlace -> "in place"
+                is RewriteOutput.Repository -> "in repository ${plan.output.path.toAbsolutePath()}"
+            }
+        )
+        val start = Clock.System.now()
         val changes = mutableListOf<org.eclipse.jgit.transport.ReceiveCommand>()
         val result = mutableMapOf<String, String>()
         fun schedule(name: String, old: ObjectId, new: ObjectId) {
@@ -176,10 +219,17 @@ private class Execution(
             val batch = repo.refDatabase.newBatchUpdate()
             batch.setAllowNonFastForwards(true)
             batch.addCommand(changes)
-            RevWalk(repo).use { batch.execute(it, NullProgressMonitor.INSTANCE) }
+            RevWalk(repo).use { batch.execute(it, LoggingProgressMonitor("publish", log)) }
             for (change in changes) check(change.result == org.eclipse.jgit.transport.ReceiveCommand.Result.OK) {
                 "Could not update ${change.refName}: ${change.result}"
             }
+            log.info("published rewritten commits in ${Clock.System.now() - start}")
+        } else {
+            log.info("skipping publishing rewritten commits because " + when {
+                plan.options.dryRun && changes.isEmpty() -> "it is a dry run and there are no changes"
+                changes.isEmpty() -> "there are no changes"
+                else -> "it is a dry run"
+            })
         }
         return result
     }

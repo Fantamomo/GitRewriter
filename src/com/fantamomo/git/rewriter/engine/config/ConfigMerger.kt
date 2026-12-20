@@ -96,7 +96,7 @@ class ConfigMerger {
         } catch (e: IllegalArgumentException) {
             throw ConfigParseException("${rule.label(i)}: ${e.message}", e)
         }
-        RewriteRule(rule.action, condition)
+        RewriteRule(rule.name, rule.action, condition)
     }
 
     private fun buildOutput() = merged.output ?: RewriteOutput.InPlace

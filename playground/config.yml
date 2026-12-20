@@ -3,26 +3,32 @@ version: 1
 
 repository: playground/repo
 
+input:
+  branches: main
+
 rules:
-  - name: author-alice-to-fantamomo
+  - name: author-to-fantamomo
     if:
       conditions:
         - field: author
-          regex: .*alice@example.com.*
+          regex: .*carol@example.com.*
     action:
       type: set-author
       value: Fantamomo <git@fantamomo.com>
-  - name: commiter-alice-to-fantamomo
+  - name: commiter-to-fantamomo
     if:
       conditions:
         - field: committer
-          regex: .*alice@example.com.*
+          regex: .*carol@example.com.*
     action:
       type: set-committer
       value: Fantamomo <git@fantamomo.com>
 
 output:
-  type: in-place
+  type: branch
+  name: rewritten
 
 options:
   dry-run: false
+  log-level: debug
+  log-file: ./log.txt
