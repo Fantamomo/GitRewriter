@@ -7,6 +7,7 @@ import com.fantamomo.git.rewriter.util.LoggingProgressMonitor
 import com.fantamomo.git.rewriter.util.counting
 import com.github.syari.kgit.KGit
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.api.ResetCommand
 import org.eclipse.jgit.lib.*
 import org.eclipse.jgit.revwalk.RevCommit
 import org.eclipse.jgit.revwalk.RevSort
@@ -28,7 +29,7 @@ object DefaultRewriter : Rewriter {
             writer.use {
                 // a Formatter cannot read; otherwise read through the inserter to see its unflushed objects
                 val reader = if (plan.options.dryRun) repo.newObjectReader() else it.newReader()
-                reader.use { reader -> Execution(plan, repo, it, reader, logger).execute() }
+                reader.use { reader -> Execution(plan, repo, git, it, reader, logger).execute() }
             }
         }
 }
@@ -36,6 +37,7 @@ object DefaultRewriter : Rewriter {
 private class Execution(
     val plan: RewritePlan,
     val repo: Repository,
+    val git: Git,
     val writer: ObjectInserter,
     reader: ObjectReader,
     val log: Logger,
@@ -61,6 +63,7 @@ private class Execution(
         log.info("Starting the executing of $plan")
         if (plan.options.dryRun) log.info("Executing in dry-run mode")
         val inputs = inputs()
+        val checkedOut = checkedOutBranch(inputs)
         val range = plan.scope.range
         val excluded = range?.from?.let(::ancestors).orEmpty()
         val included = range?.to?.let(::ancestors)
@@ -78,6 +81,7 @@ private class Execution(
             monitor.endTask()
         }
         val updates = if (preview) emptyMap() else publish(inputs)
+        if (checkedOut != null && checkedOut in updates) syncWorkTree(checkedOut)
         if (!preview && !plan.options.dryRun) plan.options.commitMap?.let { writeCommitMap(it) }
         finished = Clock.System.now()
         val duration = finished!! - start!!
@@ -325,5 +329,25 @@ private class Execution(
             }
         }.counting { lines++ })
         log.info("wrote $lines entries to the commit map $path")
+    }
+
+    private fun checkedOutBranch(inputs: Map<String, ObjectId>): String? {
+        if (plan.output != RewriteOutput.InPlace || plan.options.dryRun || preview || repo.isBare) return null
+        val branch = repo.fullBranch?.takeIf { it in inputs } ?: return null
+        val status = git.status().call()
+        check(!status.hasUncommittedChanges()) {
+            "the checked-out branch ${Repository.shortenRefName(branch)} has uncommitted changes " +
+                    "(${status.uncommittedChanges.take(3).joinToString()}${if (status.uncommittedChanges.size > 3) ", ..." else ""}); " +
+                    "commit or stash them first"
+        }
+        return branch
+    }
+
+    private fun syncWorkTree(branch: String) {
+        git.reset()
+            .setMode(ResetCommand.ResetType.HARD)
+            .setRef(branch)
+            .call()
+        log.info("reset the index and working tree to the rewritten $branch")
     }
 }
