@@ -3,6 +3,7 @@ package com.fantamomo.git.rewriter
 import com.fantamomo.git.rewriter.engine.ConfigParseEngine
 import com.fantamomo.git.rewriter.engine.config.ConfigParseException
 import com.fantamomo.git.rewriter.model.*
+import com.fantamomo.git.rewriter.util.NoOpPath
 import java.time.Instant
 import kotlin.io.path.Path
 import kotlin.io.path.createTempFile
@@ -14,14 +15,15 @@ class ConfigParseEngineTest {
     private fun plan(vararg args: String): RewritePlan =
         assertIs<ParsedConfig.Run>(ConfigParseEngine.parse(arrayOf(*args))).plan
 
-    @Ignore
     @Test
     fun defaults() {
         val plan = plan("--drop")
         assertEquals(RewriteInput(Path("."), RewriteInput.Selection.AllRefs), plan.input)
         assertEquals(RewriteScope.ALL, plan.scope)
-        assertEquals(listOf(RewriteRule("drop", RewriteAction.Drop)), plan.rules)
+        // command-line rules have no name unless --name gives one
+        assertEquals(listOf(RewriteRule(null, RewriteAction.Drop)), plan.rules)
         assertEquals(RewriteOutput.InPlace, plan.output)
+        assertEquals(RewriteOptions.DEFAULT, plan.options)
     }
 
     @Test
@@ -55,17 +57,60 @@ class ConfigParseEngineTest {
         assertEquals(1, assertIs<GroupMatcher.AtLeast<CommitMatcher>>(matcher).count)
     }
 
-    @Ignore
     @Test
     fun rulesKeepOrder() {
-        val rules = plan("--set-author", "New Name <new@example.com>", "--remove-path", "secret.txt").rules
+        val rules = plan(
+            "--set-author", "New Name <new@example.com>", "--name", "change author",
+            "--remove-path", "secret.txt",
+            "--set-committer", "Ci <ci@example.com>",
+        ).rules
         assertEquals(
             listOf(
                 RewriteRule("change author", RewriteAction.SetAuthor(PersonIdent("New Name", "new@example.com"))),
-                RewriteRule("remove secret.txt", RewriteAction.RemovePath("secret.txt")),
+                RewriteRule(null, RewriteAction.RemovePath("secret.txt")),
+                RewriteRule(null, RewriteAction.SetCommitter(PersonIdent("Ci", "ci@example.com"))),
             ),
             rules,
         )
+    }
+
+    @Test
+    fun ruleNamesAreUnique() {
+        assertFailsWith<ConfigParseException> { plan("--drop", "--name", "x", "--drop", "--name", "x") }
+        assertFailsWith<ConfigParseException> { plan("--drop", "--name", "x", "--name", "y") }
+    }
+
+    @Test
+    fun options() {
+        assertEquals(
+            RewriteOptions(
+                dryRun = true, verbose = true, backup = false, logLevel = LogLevel.DEBUG, logFile = Path("x.log"),
+                removeEmptyCommits = false, commitMap = Path("out/map.properties"),
+            ),
+            plan(
+                "--drop", "-n", "-v", "--no-backup", "--log-level", "debug", "--log-file", "x.log",
+                "--no-remove-empty-commits", "--commit-map", "out/map.properties",
+            ).options,
+        )
+        assertEquals(NoOpPath, plan("--drop", "--no-log-file").options.logFile)
+        assertTrue(plan("--drop", "--remove-empty-commits").options.removeEmptyCommits)
+        assertFailsWith<ConfigParseException> { plan("--drop", "--log-level", "loud") }
+        assertFailsWith<ConfigParseException> { plan("--drop", "--commit-map", " ") }
+    }
+
+    @Test
+    fun mailmap() {
+        val file = createTempFile("people", ".mailmap")
+        try {
+            file.writeText("# team\nJane Doe <jane@new> <jane@old>\nBob <bob@old>\n")
+            val action = assertIs<RewriteAction.ApplyMailmap>(plan("--mailmap", file.toString()).rules.single().action)
+            assertEquals(file, action.file)
+            assertEquals(listOf("jane@old", "bob@old"), action.mailmap.entries.map { it.commitEmail })
+        } finally {
+            file.deleteIfExists()
+        }
+        val missing = assertFailsWith<ConfigParseException> { plan("--mailmap", "does-not-exist.mailmap") }
+        assertContains(missing.message!!, "invalid mailmap file")
     }
 
     @Test

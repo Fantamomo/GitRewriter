@@ -49,4 +49,64 @@ class MainTest {
         assertEquals(1, o.run("--drop"))
         assertContains(o.err.toString(), "not implemented")
     }
+
+    // ---------------------------------------------------------------- end to end, with the real rewriter
+
+    @Test
+    fun dryRunReportsWithoutChangingAnything() = TestRepo.linear().use { r ->
+        val head = r.resolve("HEAD")
+        val o = Output()
+        assertEquals(0, o.run(r.dir.path, "--message", "^second$", "--drop", "--dry-run", "--no-log-file", rewriter = Rewriter.Default))
+        assertContains(o.out.toString(), "would rewrite 1 of 3 commits, dropped 1")
+        assertContains(o.out.toString(), "refs/heads/main -> ")
+        assertEquals(head, r.resolve("HEAD"))
+        assertEquals(3, r.messages().size)
+    }
+
+    @Test
+    fun rewritesInPlace() = TestRepo.linear().use { r ->
+        val o = Output()
+        assertEquals(0, o.run(r.dir.path, "--message", "^second$", "--drop", "--no-log-file", rewriter = Rewriter.Default))
+        assertContains(o.out.toString(), "rewrote 1 of 3 commits, dropped 1")
+        assertContains(o.out.toString(), "refs/heads/main -> ${r.resolve("HEAD")!!.name}")
+        assertEquals(listOf("third", "first"), r.messages())
+    }
+
+    @Test
+    fun verboseListsEveryCommit() = TestRepo.linear().use { r ->
+        val stdout = System.out
+        val captured = java.io.ByteArrayOutputStream()
+        // the rewriter prints verbose lines to System.out
+        System.setOut(PrintStream(captured, true))
+        try {
+            assertEquals(0, Output().run(r.dir.path, "--message", "^second$", "--drop", "-v", "-n", "--no-log-file", rewriter = Rewriter.Default))
+        } finally {
+            System.setOut(stdout)
+        }
+        val second = r.resolve("HEAD~1")!!.name
+        assertContains(captured.toString(), "Dropped $second")
+        assertContains(captured.toString(), "${r.resolve("HEAD")!!.name} -> ")
+    }
+
+    @Test
+    fun failingRewritesExitWith1() = TestRepo.linear().use { r ->
+        r.dir.resolve("file").writeText("dirty")
+        val o = Output()
+        assertEquals(1, o.run(r.dir.path, "--drop", "--message", "second", "--no-log-file", rewriter = Rewriter.Default))
+        assertContains(o.err.toString(), "error: rewrite failed: ")
+        assertContains(o.err.toString(), "uncommitted changes")
+    }
+
+    @Test
+    fun writesTheLogFile() = TestRepo.linear().use { r ->
+        val log = r.dir.resolve("../${r.dir.name}.log").toPath()
+        try {
+            assertEquals(0, Output().run(r.dir.path, "--drop", "--message", "nope", "-n", "--log-file", log.toString(), rewriter = Rewriter.Default))
+            val text = kotlin.io.path.Path(log.toString()).toFile().readText()
+            assertContains(text, "Executing in dry-run mode")
+            assertContains(text, "has not matched any commits")
+        } finally {
+            log.toFile().delete()
+        }
+    }
 }

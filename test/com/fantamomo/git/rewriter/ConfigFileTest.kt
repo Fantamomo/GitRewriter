@@ -183,6 +183,33 @@ class ConfigFileTest {
         assertContains(fails("--config", big, "--drop").message!!, "too large")
     }
 
+    @Test
+    fun mailmapAndCommitMapAreRelativeToTheConfigFile() {
+        dir.resolve("team").createDirectories().resolve("people.mailmap").writeText("Jane <jane@new> <jane@old>\n")
+        val config = yml("""
+            version: 1
+            rules: [ { action: { type: mailmap, file: team/people.mailmap } } ]
+            options: { commit-map: maps/commits.yaml, remove-empty-commits: false }
+        """)
+        val plan = plan("--config", config)
+        val action = assertIs<RewriteAction.ApplyMailmap>(plan.rules.single().action)
+        assertEquals(dir.toAbsolutePath().resolve("team/people.mailmap"), action.file.toAbsolutePath())
+        assertEquals(Mailmap(listOf(Mailmap.Entry("Jane", "jane@new", null, "jane@old"))), action.mailmap)
+        assertEquals(dir.toAbsolutePath().resolve("maps/commits.yaml"), plan.options.commitMap)
+        assertFalse(plan.options.removeEmptyCommits)
+
+        // the export keeps them, and reading the export gives the same plan
+        val exported = export("--config", config).content
+        assertContains(exported, "type: mailmap")
+        assertContains(exported, "commit-map:")
+        assertContains(exported, "remove-empty-commits: false")
+        assertEquals(plan.toString(), plan("--config", yml(exported)).toString())
+
+        val missing = issues("version: 1\nrules: [ { action: { type: mailmap, file: nope.mailmap } } ]")
+        assertTrue(missing.single().startsWith("line 2, rules[0].action.file: invalid mailmap file"), missing.single())
+        assertContains(issues("version: 1\nrules: [ { action: { type: mailmap } } ]").single(), "missing 'file'")
+    }
+
     // ---------------------------------------------------------------- precedence
 
     @Test
