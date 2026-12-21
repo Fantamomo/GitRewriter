@@ -84,7 +84,10 @@ EOF
   reset
   rewriter 0 repo --in-place --remove-path 'config/secrets.env' --drop --if-author eve
   expect_output "rewrote"
-  if git -C repo log --all --format=%ae | grep -q eve@example.com; then
+  # Only the rewritten branches and tags: the backups in refs/original/* keep the old commits.
+  local authors
+  authors="$(git -C repo log --branches --tags --format=%ae)"
+  if [[ "$authors" == *eve@example.com* ]]; then
     echo "scenario failed: in-place rewrite kept Eve's commits" >&2
     exit 1
   fi
