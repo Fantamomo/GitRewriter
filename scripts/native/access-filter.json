@@ -1,0 +1,10 @@
+{
+  "rules": [
+    { "includeClasses": "**" },
+    { "excludeClasses": "sun.security.x509.**" },
+    { "excludeClasses": "sun.security.rsa.**" },
+    { "excludeClasses": "sun.security.provider.X509Factory" },
+    { "excludeClasses": "java.security.interfaces.RSAPrivateKey" },
+    { "excludeClasses": "java.security.interfaces.RSAPublicKey" }
+  ]
+}

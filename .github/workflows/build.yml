@@ -1,0 +1,134 @@
+# Builds git-rewriter as one native executable per platform with GraalVM native-image.
+# Every push and pull request: test, build and smoke-test the binaries (kept as workflow artifacts).
+# A pushed tag v*: additionally publish them as a GitHub release.
+#
+#   git tag v1.0.0 && git push origin v1.0.0
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  jar:
+    name: Test and package jar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache Kotlin toolchain and dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/JetBrains/Kotlin
+          key: kotlin-${{ runner.os }}-${{ hashFiles('kotlin', 'module.yaml') }}
+          restore-keys: kotlin-${{ runner.os }}-
+
+      - name: Test
+        run: ./kotlin test
+
+      - name: Package executable jar
+        run: |
+          ./kotlin package -f executable-jar
+          mkdir -p dist
+          cp build/tasks/_GitRewriter_executableJarJvm/GitRewriter-jvm-executable.jar dist/git-rewriter.jar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: git-rewriter-jar
+          path: dist/git-rewriter.jar
+          if-no-files-found: error
+
+  native:
+    name: Native ${{ matrix.target }}
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux binaries link glibc dynamically: build on the oldest runner for wide compatibility.
+          - { target: linux-x64,     os: ubuntu-22.04 }
+          - { target: linux-arm64,   os: ubuntu-22.04-arm }
+          - { target: macos-arm64,   os: macos-latest }
+          - { target: macos-x64,     os: macos-15-intel }
+          - { target: windows-x64,   os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: git-rewriter-jar
+          path: dist
+
+      # The metadata in resources/ (packed into the jar) was recorded on one OS; record it again
+      # here so code paths specific to this OS are covered too.
+      - name: Record native-image metadata on this OS
+        run: scripts/native/trace.sh dist/git-rewriter.jar "$RUNNER_TEMP/metadata"
+
+      - name: Build native executable
+        run: scripts/native/build.sh dist/git-rewriter.jar "out/git-rewriter-${{ matrix.target }}" "$RUNNER_TEMP/metadata"
+
+      - name: Smoke test
+        run: |
+          binary="out/git-rewriter-${{ matrix.target }}"
+          [[ -f "$binary.exe" ]] && binary="$binary.exe"
+          scripts/native/smoke.sh "$binary"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: git-rewriter-${{ matrix.target }}
+          path: out/git-rewriter-${{ matrix.target }}*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ jar, native ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: git-rewriter-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          chmod +x git-rewriter-linux-* git-rewriter-macos-*
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --generate-notes \
+            "${prerelease[@]}"
